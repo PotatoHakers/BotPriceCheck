@@ -320,6 +320,56 @@ async def cmd_del(message: types.Message):
     except:
         await message.answer("⚠️ Неверный формат. Используйте: `/del [ID]`")
 
+@dp.message(Command("edit"))
+async def cmd_edit(message: types.Message):
+    try:
+        parts = message.text.split(maxsplit=3)
+        if len(parts) < 4:
+            return await message.answer(
+                "⚠️ **Неверный формат!**\n"
+                "Используйте: `/edit [ID] [Новая_цель] [Новое_имя]`\n"
+                "Пример: `/edit 1 15000 Новый телевизор LG`", 
+                parse_mode="Markdown"
+            )
+        
+        iid = parts[1]
+        try:
+            new_target = float(parts[2].replace(',', '.'))
+        except ValueError:
+            return await message.answer("⚠️ Ошибка: цена должна быть числом!")
+            
+        new_name = parts[3]
+        
+        conn = sqlite3.connect("tracker.db")
+        cursor = conn.cursor()
+        
+        # Проверяем, существует ли товар и принадлежит ли он текущему пользователю
+        cursor.execute("SELECT id FROM items WHERE id = ? AND user_id = ?", (iid, message.from_user.id))
+        item = cursor.fetchone()
+        
+        if not item:
+            conn.close()
+            return await message.answer("❓ Товар с таким ID не найден в вашем списке.")
+            
+        # Обновляем целевую цену и имя в базе данных
+        cursor.execute("""
+            UPDATE items 
+            SET target_price = ?, name = ? 
+            WHERE id = ? AND user_id = ?
+        """, (new_target, new_name, iid, message.from_user.id))
+        
+        conn.commit()
+        conn.close()
+        
+        await message.answer(
+            f"✅ **Товар `{iid}` успешно обновлен!**\n"
+            f"📦 Имя: `{new_name}`\n"
+            f"🎯 Новая цель: `{new_target}`", 
+            parse_mode="Markdown"
+        )
+    except Exception as e:
+        await message.answer(f"⚠️ Ошибка при редактировании: {e}")
+
 @dp.message(Command("check"))
 async def cmd_check(message: types.Message):
     status_msg = await message.answer("🔄 **Идет проверка цен...** Пожалуйста, подождите.", parse_mode="Markdown")
@@ -330,6 +380,7 @@ async def cmd_check(message: types.Message):
         await bot.delete_message(chat_id=message.chat.id, message_id=status_msg.message_id)
     except Exception:
         pass
+        
 
 # --- ЗАПУСК --- #
 async def main():
@@ -343,7 +394,9 @@ async def main():
         BotCommand(command="add", description="Добавить товар"),
         BotCommand(command="list", description="Мой список"),
         BotCommand(command="check", description="Проверить цены"),
+        BotCommand(command="edit", description="Изменить товар"),
         BotCommand(command="del", description="Удалить по ID")
+        
     ])
     
     # 1. Фоновая проверка каждый час
