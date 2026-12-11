@@ -10,7 +10,11 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import BotCommand, CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from botpricecheck.keyboards import main_menu_keyboard, watch_actions_keyboard
+from botpricecheck.keyboards import (
+    main_menu_keyboard,
+    watch_actions_keyboard,
+    watch_list_keyboard,
+)
 from botpricecheck.marketplace_urls import parse_listing_url
 from botpricecheck.services import (
     add_watch,
@@ -24,6 +28,7 @@ from botpricecheck.services import (
 
 logger = logging.getLogger(__name__)
 router = Router(name="main")
+WATCH_PAGE_SIZE = 5
 
 
 class EditTargetState(StatesGroup):
@@ -79,27 +84,54 @@ async def _build_watch_cards(
     return cards
 
 
+async def _render_watch_page(
+    session_factory: async_sessionmaker[AsyncSession],
+    telegram_id: int,
+    page: int = 0,
+):
+    async with session_factory() as session:
+        cards = await _build_watch_cards(session, telegram_id)
+
+    if not cards:
+        return (
+            "📭 <b>Список пока пуст.</b>\nДобавь первый товар через меню ниже.",
+            main_menu_keyboard(),
+            0,
+        )
+
+    page_count = (len(cards) + WATCH_PAGE_SIZE - 1) // WATCH_PAGE_SIZE
+    page = max(0, min(page, page_count - 1))
+    start = page * WATCH_PAGE_SIZE
+    visible_cards = cards[start : start + WATCH_PAGE_SIZE]
+    header = (
+        f"📋 <b>Твои товары · {len(cards)}</b>\n"
+        f"<i>Страница {page + 1} из {page_count}</i>\n\n"
+    )
+    body = "\\n\\n".join(text for text, _ in visible_cards)
+    keyboard = watch_list_keyboard(
+        [subscription_id for _, subscription_id in visible_cards],
+        page=page,
+        page_count=page_count,
+    )
+    return header + body, keyboard, len(cards)
+
+
 async def _send_watches(
     message: Message,
     session_factory: async_sessionmaker[AsyncSession],
     telegram_id: int,
+    *,
+    page: int = 0,
 ) -> None:
-    async with session_factory() as session:
-        cards = await _build_watch_cards(session, telegram_id)
-    if not cards:
-        await message.answer(
-            "📭 Список пока пуст. Нажми «Добавить товар», чтобы начать.",
-            reply_markup=main_menu_keyboard(),
-        )
-        return
-    await message.answer(f"📋 <b>Отслеживается товаров: {len(cards)}</b>", parse_mode="HTML")
-    for text, subscription_id in cards:
-        await message.answer(
-            text,
-            parse_mode="HTML",
-            reply_markup=watch_actions_keyboard(subscription_id),
-            disable_web_page_preview=True,
-        )
+    text, keyboard, _ = await _render_watch_page(
+        session_factory, telegram_id, page
+    )
+    await message.answer(
+        text,
+        parse_mode="HTML",
+        reply_markup=keyboard,
+        disable_web_page_preview=True,
+    )
 
 
 async def send_daily_summary(
@@ -183,6 +215,33 @@ async def menu_list(
         await _send_watches(callback.message, session_factory, callback.from_user.id)
 
 
+@router.callback_query(F.data.startswith("menu:list:page:"))
+async def menu_list_page(
+    callback: CallbackQuery,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    if callback.from_user is None or not isinstance(callback.message, Message):
+        await callback.answer()
+        return
+    try:
+        page = int((callback.data or "").rsplit(":", 1)[1])
+        if page < 0:
+            raise ValueError
+    except ValueError:
+        await callback.answer("Некорректная страница.", show_alert=True)
+        return
+    text, keyboard, _ = await _render_watch_page(
+        session_factory, callback.from_user.id, page
+    )
+    await callback.message.edit_text(
+        text,
+        parse_mode="HTML",
+        reply_markup=keyboard,
+        disable_web_page_preview=True,
+    )
+    await callback.answer()
+
+
 @router.callback_query(F.data == "menu:check")
 async def menu_check(
     callback: CallbackQuery,
@@ -264,10 +323,19 @@ async def watch_action(
                 telegram_id=callback.from_user.id,
                 subscription_id=subscription_id,
             )
-        await callback.answer("Отслеживание отключено." if deleted else "Товар не найден.")
-        if deleted:
-            await callback.message.edit_reply_markup(reply_markup=None)
-            await callback.message.answer("Товар удалён из твоего списка.")
+        if not deleted:
+            await callback.answer("Товар не найден.")
+            return
+        text, keyboard, _ = await _render_watch_page(
+            session_factory, callback.from_user.id
+        )
+        await callback.message.edit_text(
+            text,
+            parse_mode="HTML",
+            reply_markup=keyboard,
+            disable_web_page_preview=True,
+        )
+        await callback.answer("Товар удалён из отслеживания.")
         return
 
     await callback.answer("Неизвестное действие.", show_alert=True)
@@ -353,6 +421,12 @@ async def command_check(
         await message.answer("📭 Список пуст. Сначала добавь товар командой /add.")
 
 
+@router.message(Command("cancel"), EditTargetState.waiting_for_price)
+async def cancel_target_edit(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer("Изменение целевой цены отменено.")
+
+
 @router.message(EditTargetState.waiting_for_price)
 async def finish_target_edit(
     message: Message,
@@ -391,7 +465,14 @@ async def finish_target_edit(
     if not updated:
         await message.answer("Товар не найден в твоём списке.")
         return
-    target = _format_price(target_price, "в валюте магазина") if target_price else "отключена"
+    async with session_factory() as session:
+        watches = await list_watches(session, message.from_user.id)
+    watch = next((item for item in watches if item["id"] == subscription_id), None)
+    target = (
+        _format_price(target_price, watch["currency"])
+        if target_price is not None and watch is not None
+        else "отключена"
+    )
     await message.answer(f"✅ Целевая цена обновлена: {target}.")
 
 
@@ -462,5 +543,6 @@ async def register_bot_commands(bot) -> None:
             BotCommand(command="edit", description="Изменить целевую цену"),
             BotCommand(command="del", description="Удалить товар"),
             BotCommand(command="help", description="Помощь"),
+            BotCommand(command="cancel", description="Отменить изменение цели"),
         ]
     )
