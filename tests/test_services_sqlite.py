@@ -72,6 +72,7 @@ async def test_watch_lifecycle_uses_local_sqlite(tmp_path) -> None:
             watches = await list_watches(session, 987654321)
             assert watches == []
 
+        async with sessions() as session:
             restored = await add_watch(
                 session,
                 telegram_id=987654321,
