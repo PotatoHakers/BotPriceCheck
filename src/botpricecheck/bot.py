@@ -1,6 +1,8 @@
 import html
 import logging
-from datetime import timedelta
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import ForceReply
 from decimal import Decimal, InvalidOperation
 
 from aiogram import F, Router
@@ -13,7 +15,7 @@ from botpricecheck.marketplace_urls import parse_listing_url
 from botpricecheck.services import (
     add_watch,
     delete_watch,
-    get_price_trend,
+    get_price_trends,
     list_user_ids_with_watches,
     list_watches,
     request_price_check,
@@ -22,6 +24,10 @@ from botpricecheck.services import (
 
 logger = logging.getLogger(__name__)
 router = Router(name="main")
+
+
+class EditTargetState(StatesGroup):
+    waiting_for_price = State()
 
 
 def _format_price(value: Decimal | None, currency: str) -> str:
@@ -47,14 +53,12 @@ async def _build_watch_cards(
     telegram_id: int,
 ) -> list[tuple[str, int]]:
     watches = await list_watches(session, telegram_id)
+    trends = await get_price_trends(
+        session, [item["listing_id"] for item in watches]
+    )
     cards: list[tuple[str, int]] = []
     for item in watches:
-        daily = await get_price_trend(
-            session, item["listing_id"], period=timedelta(hours=24)
-        )
-        weekly = await get_price_trend(
-            session, item["listing_id"], period=timedelta(days=7)
-        )
+        daily, weekly = trends[item["listing_id"]]
         title = html.escape(str(item["title"]))
         url = html.escape(str(item["url"]), quote=True)
         target = (
@@ -209,6 +213,7 @@ async def menu_help(callback: CallbackQuery) -> None:
 async def watch_action(
     callback: CallbackQuery,
     session_factory: async_sessionmaker[AsyncSession],
+    state: FSMContext,
 ) -> None:
     if callback.from_user is None or not isinstance(callback.message, Message):
         await callback.answer()
@@ -232,11 +237,23 @@ async def watch_action(
         return
 
     if action == "edit":
+        async with session_factory() as session:
+            owned_watches = await list_watches(session, callback.from_user.id)
+        if not any(item["id"] == subscription_id for item in owned_watches):
+            await callback.answer("Товар не найден.", show_alert=True)
+            return
+        await state.set_state(EditTargetState.waiting_for_price)
+        await state.update_data(subscription_id=subscription_id)
         await callback.answer()
         await callback.message.answer(
-            f"Чтобы изменить цель, отправь <code>/edit {subscription_id} 15000</code>.\n"
-            f"Чтобы отключить целевое уведомление: <code>/edit {subscription_id} off</code>.",
+            "🎯 Отправь новую целевую цену одним сообщением.\n"
+            "Например: <code>14990</code>\n"
+            "Чтобы отключить уведомления о цели, отправь <code>off</code>.",
             parse_mode="HTML",
+            reply_markup=ForceReply(
+                selective=True,
+                input_field_placeholder="Новая цена или off",
+            ),
         )
         return
 
@@ -334,6 +351,48 @@ async def command_check(
         await message.answer(f"🔄 Поставил в очередь проверку для {count} товаров.")
     else:
         await message.answer("📭 Список пуст. Сначала добавь товар командой /add.")
+
+
+@router.message(EditTargetState.waiting_for_price)
+async def finish_target_edit(
+    message: Message,
+    session_factory: async_sessionmaker[AsyncSession],
+    state: FSMContext,
+) -> None:
+    if message.from_user is None or not message.text:
+        return
+    data = await state.get_data()
+    subscription_id = data.get("subscription_id")
+    if not isinstance(subscription_id, int):
+        await state.clear()
+        await message.answer("Не удалось определить товар. Открой список и попробуй снова.")
+        return
+    try:
+        target_price = _parse_target_price(message.text.strip())
+    except ValueError as exc:
+        await message.answer(
+            f"⚠️ {html.escape(str(exc))}. Попробуй ещё раз или отправь <code>off</code>.",
+            parse_mode="HTML",
+            reply_markup=ForceReply(
+                selective=True,
+                input_field_placeholder="Новая цена или off",
+            ),
+        )
+        return
+
+    async with session_factory() as session:
+        updated = await update_watch_target(
+            session,
+            telegram_id=message.from_user.id,
+            subscription_id=subscription_id,
+            target_price=target_price,
+        )
+    await state.clear()
+    if not updated:
+        await message.answer("Товар не найден в твоём списке.")
+        return
+    target = _format_price(target_price, "в валюте магазина") if target_price else "отключена"
+    await message.answer(f"✅ Целевая цена обновлена: {target}.")
 
 
 @router.message(Command("edit"))
