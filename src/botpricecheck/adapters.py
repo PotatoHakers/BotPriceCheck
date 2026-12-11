@@ -37,6 +37,10 @@ class AdapterRegistry:
             raise ValueError(f"Adapter already registered: {adapter.marketplace}")
         self._adapters[adapter.marketplace] = adapter
 
+    @property
+    def has_adapters(self) -> bool:
+        return bool(self._adapters)
+
     def get(self, marketplace: Marketplace) -> MarketplaceAdapter:
         try:
             return self._adapters[marketplace]
