@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from botpricecheck.bot import router
 from botpricecheck.config import get_settings
-from botpricecheck.database import create_database_engine
+from botpricecheck.database import create_database_engine, create_session_factory
 
 
 async def main() -> None:
@@ -20,9 +20,11 @@ async def main() -> None:
     )
     logger = logging.getLogger(__name__)
     engine = create_database_engine(settings.database_url)
+    session_factory = create_session_factory(engine)
     bot = Bot(token=settings.bot_token)
     dispatcher = Dispatcher()
     dispatcher.include_router(router)
+    dispatcher["session_factory"] = session_factory
 
     try:
         async with engine.connect() as connection:
