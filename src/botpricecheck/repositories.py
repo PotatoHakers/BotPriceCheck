@@ -108,6 +108,7 @@ class SubscriptionRepository:
         statement = (
             select(
                 Subscription.id,
+                MarketplaceListing.id.label("listing_id"),
                 Subscription.target_price,
                 MarketplaceListing.title,
                 MarketplaceListing.marketplace,
@@ -127,6 +128,7 @@ class SubscriptionRepository:
         return [
             {
                 "id": row.id,
+                "listing_id": row.listing_id,
                 "target_price": row.target_price,
                 "title": row.title,
                 "marketplace": row.marketplace,
