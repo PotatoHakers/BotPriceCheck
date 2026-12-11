@@ -1,0 +1,342 @@
+import asyncio
+import json
+import logging
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from typing import Any
+from urllib.parse import urlparse
+
+from bs4 import BeautifulSoup
+from selenium import webdriver
+from selenium.common.exceptions import TimeoutException, WebDriverException
+from selenium.webdriver.support.ui import WebDriverWait
+
+from botpricecheck.adapters import (
+    AdapterRegistry,
+    MarketplaceAccessDenied,
+    MarketplaceAdapter,
+    MarketplaceAdapterError,
+)
+from botpricecheck.domain import ListingSnapshot, Marketplace
+from botpricecheck.marketplace_urls import parse_listing_url
+
+logger = logging.getLogger(__name__)
+
+CURRENCY_BY_MARKETPLACE = {
+    Marketplace.OZON: "RUB",
+    Marketplace.WILDBERRIES: "RUB",
+    Marketplace.ONLINER: "BYN",
+}
+CHALLENGE_MARKERS = (
+    "captcha",
+    "verify you are human",
+    "unusual traffic",
+    "too many requests",
+    "access denied",
+    "доступ ограничен",
+    "подозрительная активность",
+    "проверка безопасности",
+)
+
+
+class BrowserChallengeError(MarketplaceAccessDenied):
+    """The marketplace did not provide a normal product page."""
+
+
+class PriceNotFoundError(MarketplaceAdapterError):
+    """No reliable product price was present in the loaded page."""
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserPage:
+    url: str
+    title: str
+    html: str
+
+
+class SeleniumBrowser:
+    """A single regular Chrome session reused for all marketplace page loads.
+
+    Browser commands are confined to one executor thread because WebDriver
+    instances are not thread-safe. Requests are paced instead of being sent
+    concurrently from multiple tabs or disguised browser profiles.
+    """
+
+    def __init__(
+        self,
+        *,
+        headless: bool = True,
+        page_load_timeout: int = 25,
+        min_request_interval: float = 5.0,
+    ) -> None:
+        self.headless = headless
+        self.page_load_timeout = page_load_timeout
+        self.min_request_interval = min_request_interval
+        self._executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="pricecheck-chrome"
+        )
+        self._driver: webdriver.Chrome | None = None
+        self._lock = asyncio.Lock()
+        self._last_request_at = 0.0
+        self._closed = False
+
+    async def _run(self, function, *args):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._executor, function, *args)
+
+    def _start_sync(self) -> None:
+        options = webdriver.ChromeOptions()
+        if self.headless:
+            options.add_argument("--headless=new")
+        options.add_argument("--window-size=1440,1000")
+        options.add_argument("--disable-gpu")
+        options.page_load_strategy = "eager"
+        driver = webdriver.Chrome(options=options)
+        driver.set_page_load_timeout(self.page_load_timeout)
+        self._driver = driver
+
+    async def start(self) -> None:
+        if self._closed:
+            raise RuntimeError("Browser session has already been closed.")
+        if self._driver is None:
+            await self._run(self._start_sync)
+
+    def _load_sync(self, url: str) -> BrowserPage:
+        if self._driver is None:
+            raise RuntimeError("Browser has not been started.")
+        try:
+            self._driver.get(url)
+            WebDriverWait(self._driver, self.page_load_timeout).until(
+                lambda driver: driver.execute_script("return document.readyState")
+                in ("interactive", "complete")
+            )
+        except TimeoutException as exc:
+            # Selenium may time out after the DOM became usable. Keep the page
+            # only if the browser actually navigated to the requested URL.
+            if not self._driver.current_url.startswith(("https://", "http://")):
+                raise MarketplaceAdapterError("The product page timed out to load.") from exc
+            logger.warning("Page load timed out; inspecting the loaded document: %s", url)
+        except WebDriverException as exc:
+            raise MarketplaceAdapterError(f"Chrome could not load the product page: {exc}") from exc
+
+        return BrowserPage(
+            url=self._driver.current_url,
+            title=self._driver.title or "",
+            html=self._driver.page_source or "",
+        )
+
+    async def fetch(self, url: str) -> BrowserPage:
+        if self._closed:
+            raise RuntimeError("Browser session has been closed.")
+        if self._driver is None:
+            await self.start()
+
+        async with self._lock:
+            elapsed = time.monotonic() - self._last_request_at
+            if elapsed < self.min_request_interval:
+                await asyncio.sleep(self.min_request_interval - elapsed)
+            try:
+                page = await self._run(self._load_sync, url)
+            finally:
+                self._last_request_at = time.monotonic()
+
+        content = f"{page.title}\n{page.html[:200_000]}".lower()
+        if any(marker in content for marker in CHALLENGE_MARKERS):
+            raise BrowserChallengeError(
+                "The marketplace returned a security check or access restriction. "
+                "The bot will not attempt to bypass it."
+            )
+        return page
+
+    def _close_sync(self) -> None:
+        if self._driver is not None:
+            try:
+                self._driver.quit()
+            finally:
+                self._driver = None
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        try:
+            if self._driver is not None:
+                await self._run(self._close_sync)
+        finally:
+            self._closed = True
+            await asyncio.to_thread(self._executor.shutdown, True, cancel_futures=True)
+
+
+def _decimal_from_text(raw_value: str) -> Decimal | None:
+    value = raw_value.replace("\u00a0", "").replace(" ", "").strip()
+    value = re.sub(r"[^0-9,.-]", "", value)
+    if not value or value in {".", ",", "-"}:
+        return None
+
+    if "," in value and "." in value:
+        decimal_separator = "," if value.rfind(",") > value.rfind(".") else "."
+        thousands_separator = "." if decimal_separator == "," else ","
+        value = value.replace(thousands_separator, "")
+        if decimal_separator == ",":
+            value = value.replace(",", ".")
+    elif "," in value:
+        tail = value.rsplit(",", 1)[-1]
+        value = value.replace(",", ".") if len(tail) in (1, 2) else value.replace(",", "")
+
+    try:
+        amount = Decimal(value)
+    except InvalidOperation:
+        return None
+    return amount if amount.is_finite() and amount >= 0 else None
+
+
+def _json_values(value: Any):
+    if isinstance(value, dict):
+        yield value
+        for nested in value.values():
+            yield from _json_values(nested)
+    elif isinstance(value, list):
+        for nested in value:
+            yield from _json_values(nested)
+
+
+def _structured_product(soup: BeautifulSoup) -> tuple[str | None, str | None, str | None]:
+    for script in soup.select('script[type="application/ld+json"]'):
+        raw = script.string or script.get_text()
+        if not raw.strip():
+            continue
+        try:
+            data = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        for node in _json_values(data):
+            node_type = node.get("@type", [])
+            types = node_type if isinstance(node_type, list) else [node_type]
+            if "Product" not in types and not any(
+                key in node for key in ("offers", "price", "lowPrice")
+            ):
+                continue
+            name = node.get("name") if isinstance(node.get("name"), str) else None
+            offer = node.get("offers")
+            offers = offer if isinstance(offer, list) else [offer]
+            for item in offers:
+                if not isinstance(item, dict):
+                    continue
+                price = item.get("price") or item.get("lowPrice")
+                currency = item.get("priceCurrency")
+                if price is not None:
+                    return name, str(price), str(currency) if currency else None
+    return None, None, None
+
+
+def parse_product_page(
+    html: str,
+    *,
+    marketplace: Marketplace,
+    url: str,
+    observed_at=None,
+) -> ListingSnapshot:
+    """Extract a price from structured product metadata, not arbitrary page text."""
+    soup = BeautifulSoup(html, "html.parser")
+    name, structured_price, structured_currency = _structured_product(soup)
+
+    price_value = structured_price
+    if price_value is None:
+        for selector in (
+            'meta[property="product:price:amount"]',
+            'meta[property="og:price:amount"]',
+            'meta[itemprop="price"]',
+            'meta[name="price"]',
+        ):
+            element = soup.select_one(selector)
+            if element and element.get("content"):
+                price_value = element["content"]
+                break
+
+    if price_value is None:
+        element = soup.select_one('[itemprop="price"]')
+        if element:
+            price_value = (
+                element.get("content")
+                or element.get("value")
+                or element.get_text(" ", strip=True)
+            )
+
+    price = _decimal_from_text(str(price_value)) if price_value is not None else None
+    if price is None or price <= 0:
+        raise PriceNotFoundError(
+            "No reliable price was found in the product metadata on this page."
+        )
+
+    page_name = (
+        name
+        or (soup.select_one('meta[property="og:title"]') or {}).get("content")
+        or (soup.find("h1").get_text(" ", strip=True) if soup.find("h1") else None)
+        or urlparse(url).path.rstrip("/").split("/")[-1]
+        or marketplace.value
+    )
+    currency = None
+    for selector in (
+        'meta[property="product:price:currency"]',
+        'meta[property="og:price:currency"]',
+    ):
+        element = soup.select_one(selector)
+        if element and element.get("content"):
+            currency = element["content"].strip().upper()
+            break
+    currency = (
+        (structured_currency or "").upper()
+        or currency
+        or CURRENCY_BY_MARKETPLACE[marketplace]
+    )
+
+    return ListingSnapshot(
+        marketplace=marketplace,
+        url=url,
+        title=page_name.strip()[:500],
+        price=price,
+        currency=currency,
+        observed_at=observed_at,
+    )
+
+
+class BrowserMarketplaceAdapter:
+    def __init__(self, marketplace: Marketplace, browser: SeleniumBrowser) -> None:
+        self._marketplace = marketplace
+        self._browser = browser
+
+    @property
+    def marketplace(self) -> Marketplace:
+        return self._marketplace
+
+    def can_handle(self, url: str) -> bool:
+        try:
+            return parse_listing_url(url).marketplace is self._marketplace
+        except ValueError:
+            return False
+
+    async def fetch_listing(self, url: str) -> ListingSnapshot:
+        parsed = parse_listing_url(url)
+        if parsed.marketplace is not self._marketplace:
+            raise MarketplaceAdapterError("This URL belongs to a different marketplace.")
+
+        page = await self._browser.fetch(url)
+        try:
+            return parse_product_page(
+                page.html,
+                marketplace=self._marketplace,
+                url=url,
+            )
+        except PriceNotFoundError as exc:
+            raise MarketplaceAdapterError(
+                f"{self._marketplace.value}: {exc}"
+            ) from exc
+
+
+def build_browser_registry(browser: SeleniumBrowser) -> AdapterRegistry:
+    registry = AdapterRegistry()
+    for marketplace in Marketplace:
+        registry.register(BrowserMarketplaceAdapter(marketplace, browser))
+    return registry
