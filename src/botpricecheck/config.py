@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     )
     app_env: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
+    browser_headless: bool = True
+    browser_page_load_timeout: int = 25
+    browser_min_request_interval: float = 5.0
 
 
 @lru_cache
