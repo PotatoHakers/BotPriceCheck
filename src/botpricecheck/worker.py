@@ -173,6 +173,7 @@ async def process_job(
             if isinstance(exc, (MarketplaceAccessDenied, MarketplaceRateLimited)):
                 # Do not keep retrying while the store presents an access challenge.
                 job.status = "pending"
+                job.last_error = f"ACCESS_RESTRICTED: {str(exc)}"[:2000]
                 job.attempts = 0
                 job.scheduled_at = datetime.now(timezone.utc) + CHECK_INTERVAL
             elif job.attempts >= MAX_JOB_ATTEMPTS:
