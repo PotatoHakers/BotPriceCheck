@@ -6,8 +6,8 @@ A modular Telegram price tracker. Development is performed directly in GitHub on
 
 - Python 3.12+
 - aiogram 3
-- PostgreSQL
-- SQLAlchemy 2 async
+- SQLite (local `tracker.db` file)
+- SQLAlchemy 2 async over a local SQLite file
 - Alembic
 - pytest and Ruff
 
@@ -18,12 +18,13 @@ A modular Telegram price tracker. Development is performed directly in GitHub on
 - `repositories.py` — database access.
 - `database.py` — SQLAlchemy models and async sessions.
 - `marketplace_urls.py` — strict URL recognition for supported stores.
-- `adapters.py` — common contract for marketplace data providers.
+- `adapters.py` — marketplace access error handling and adapter registry.
+- `browser.py` — one reusable, ordinary Chrome session and product metadata parser.
 - `worker.py` — scheduled price checks, retries and recovery of interrupted jobs.
 - `notifications.py` — durable Telegram notification outbox with retries and recovery.
 - `migrations/` — versioned PostgreSQL schema.
 
-The schema separates normalized products from marketplace listings, stores immutable price observations, maintains subscriptions, and has durable check-job and notification-outbox tables.
+The local SQLite database separates listings, per-user subscriptions, immutable price observations, scheduled checks and notification events. SQLite runs without a separate database server.
 
 ## Telegram commands
 
@@ -37,7 +38,7 @@ Adding a listing validates its marketplace domain, saves the listing and subscri
 
 ## CI checks
 
-GitHub Actions runs on pushes to `master` and `refactor/v2`, and on pull requests. It installs the application, runs Ruff, starts PostgreSQL, applies all Alembic migrations, and runs pytest.
+GitHub Actions runs on pushes to `master` and `refactor/v2`, and on pull requests. It installs the application, runs Ruff, applies all Alembic migrations to a temporary SQLite database, and runs pytest.
 
 See the [Actions tab](https://github.com/PotatoHakers/BotPriceCheck/actions) for the current result.
 
