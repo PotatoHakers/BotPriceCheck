@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,7 +19,10 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
     browser_headless: bool = True
-    browser_binary: str | None = None
+    browser_binary: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("CHROME_BINARY", "BROWSER_BINARY"),
+    )
     browser_page_load_timeout: int = 25
     browser_min_request_interval: float = 5.0
 
