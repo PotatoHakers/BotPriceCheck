@@ -161,6 +161,15 @@ class CheckJobRepository:
         self.session = session
 
     async def enqueue_listing(self, listing_id: int) -> CheckJob:
+        existing = await self.session.scalar(
+            select(CheckJob).where(
+                CheckJob.listing_id == listing_id,
+                CheckJob.status.in_(("pending", "running")),
+            )
+        )
+        if existing is not None:
+            return existing
+
         job = CheckJob(listing_id=listing_id, status="pending")
         self.session.add(job)
         await self.session.flush()
