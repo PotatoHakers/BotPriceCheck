@@ -69,3 +69,22 @@ def test_parse_product_page_rejects_missing_price() -> None:
             marketplace=Marketplace.WILDBERRIES,
             url="https://www.wildberries.ru/catalog/123/detail.aspx",
         )
+
+
+def test_challenge_detection_ignores_hidden_script_references() -> None:
+    from botpricecheck.browser import is_access_challenge
+
+    html = """
+    <html>
+      <head><script>const captchaLibrary = "captcha";</script></head>
+      <body><h1>Example product</h1><p>Price: 100</p></body>
+    </html>
+    """
+    assert not is_access_challenge("Example", html)
+
+
+def test_challenge_detection_recognizes_visible_security_page() -> None:
+    from botpricecheck.browser import is_access_challenge
+
+    html = "<html><body><h1>Подтвердите, что вы не робот</h1><p>CAPTCHA</p></body></html>"
+    assert is_access_challenge("Security check", html)
