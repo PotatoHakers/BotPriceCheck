@@ -40,6 +40,7 @@ async def add_watch(
     username: str | None,
     parsed_url: ParsedListingUrl,
     target_price: Decimal | None,
+    display_name: str | None = None,
 ) -> WatchResult:
     """Create or reuse a user, listing and subscription in one transaction."""
     async with session.begin():
@@ -65,20 +66,19 @@ async def add_watch(
                 url=parsed_url.canonical_url,
                 currency=parsed_url.currency,
             )
-        elif listing.title != parsed_url.title_hint:
-            listing.title = parsed_url.title_hint
 
         subscription = await subscriptions.get_for_user_listing(user.id, listing.id)
         created = subscription is None or not subscription.is_active
         if subscription is None:
             subscription = await subscriptions.create(
-                user.id, listing.id, target_price
+                user.id, listing.id, target_price, display_name
             )
         elif not subscription.is_active:
             subscription.is_active = True
             subscription.target_price = target_price
             subscription.notify_on_drop = target_price is not None
             subscription.last_notified_price = None
+            subscription.display_name = display_name
             await session.flush()
 
         if created:
@@ -87,7 +87,7 @@ async def add_watch(
         return WatchResult(
             subscription_id=subscription.id,
             listing_id=listing.id,
-            title=listing.title,
+            title=display_name or subscription.display_name or listing.title,
             marketplace=listing.marketplace,
             currency=listing.currency,
             created=created,
