@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from botpricecheck.database import (
@@ -52,8 +52,16 @@ async def claim_notification(
         event = await session.scalar(
             select(NotificationEvent)
             .where(
-                NotificationEvent.status == "pending",
-                NotificationEvent.retry_at <= now,
+                or_(
+                    and_(
+                        NotificationEvent.status == "pending",
+                        NotificationEvent.retry_at <= now,
+                    ),
+                    and_(
+                        NotificationEvent.status == "sending",
+                        NotificationEvent.started_at <= now - timedelta(minutes=5),
+                    ),
+                )
             )
             .order_by(NotificationEvent.retry_at, NotificationEvent.id)
             .with_for_update(skip_locked=True)
@@ -86,6 +94,7 @@ async def claim_notification(
             return None
 
         event.status = "sending"
+        event.started_at = now
         event.attempts += 1
         return NotificationPayload(
             event_id=event.id,
@@ -120,6 +129,7 @@ async def deliver_notification(
                 event.status = "failed"
             else:
                 event.status = "pending"
+                event.started_at = None
                 delay = BASE_RETRY_SECONDS * (2 ** (event.attempts - 1))
                 event.retry_at = datetime.now(timezone.utc) + timedelta(seconds=delay)
         return
@@ -128,6 +138,7 @@ async def deliver_notification(
         event = await session.get(NotificationEvent, payload.event_id)
         if event is not None:
             event.status = "sent"
+            event.started_at = None
             event.last_error = None
             event.delivered_at = datetime.now(timezone.utc)
 
