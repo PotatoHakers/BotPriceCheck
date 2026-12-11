@@ -112,7 +112,6 @@ async def process_job(
                             Subscription.listing_id == listing_id,
                             Subscription.is_active.is_(True),
                             Subscription.target_price.is_not(None),
-                            Subscription.target_price >= snapshot.price,
                         )
                     )
                 ).all()
