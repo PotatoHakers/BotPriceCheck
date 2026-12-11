@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from botpricecheck.database import (
@@ -83,12 +83,13 @@ class SubscriptionRepository:
         )
 
     async def create(
-        self, user_id: int, listing_id: int, target_price
+        self, user_id: int, listing_id: int, target_price, display_name: str | None = None
     ) -> Subscription:
         subscription = Subscription(
             user_id=user_id,
             listing_id=listing_id,
             target_price=target_price,
+            display_name=display_name,
             notify_on_drop=target_price is not None,
         )
         self.session.add(subscription)
@@ -110,7 +111,7 @@ class SubscriptionRepository:
                 Subscription.id,
                 MarketplaceListing.id.label("listing_id"),
                 Subscription.target_price,
-                MarketplaceListing.title,
+                func.coalesce(Subscription.display_name, MarketplaceListing.title).label("title"),
                 MarketplaceListing.marketplace,
                 MarketplaceListing.url,
                 MarketplaceListing.currency,
