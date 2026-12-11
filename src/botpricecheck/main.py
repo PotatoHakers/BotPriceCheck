@@ -2,10 +2,11 @@ import asyncio
 import logging
 
 from aiogram import Bot, Dispatcher
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import text
 
 from botpricecheck.browser import SeleniumBrowser, build_browser_registry
-from botpricecheck.bot import router
+from botpricecheck.bot import register_bot_commands, router, send_daily_summary
 from botpricecheck.config import get_settings
 from botpricecheck.database import create_database_engine, create_session_factory
 from botpricecheck.notifications import run_notification_worker
@@ -31,11 +32,13 @@ async def main() -> None:
 
     background_tasks: list[asyncio.Task] = []
     browser: SeleniumBrowser | None = None
+    scheduler = AsyncIOScheduler()
 
     try:
         async with engine.connect() as connection:
             await connection.execute(text("SELECT 1"))
 
+        await register_bot_commands(bot)
         background_tasks.append(
             asyncio.create_task(
                 run_notification_worker(bot, session_factory),
@@ -67,9 +70,23 @@ async def main() -> None:
                 await browser.close()
                 browser = None
 
+        scheduler.add_job(
+            send_daily_summary,
+            trigger="cron",
+            hour=19,
+            minute=0,
+            args=[bot, session_factory],
+            id="daily-price-summary",
+            replace_existing=True,
+            misfire_grace_time=3600,
+        )
+        scheduler.start()
+
         logger.info("Database connected; starting Telegram polling.")
         await dispatcher.start_polling(bot)
     finally:
+        if scheduler.running:
+            scheduler.shutdown(wait=False)
         for task in background_tasks:
             task.cancel()
         if background_tasks:
