@@ -1,7 +1,10 @@
 import asyncio
 import logging
+from pathlib import Path
 
 from aiogram import Bot, Dispatcher
+from alembic import command
+from alembic.config import Config
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import text
 
@@ -11,6 +14,13 @@ from botpricecheck.config import get_settings
 from botpricecheck.database import create_database_engine, create_session_factory
 from botpricecheck.notifications import run_notification_worker
 from botpricecheck.worker import run_worker
+
+
+def upgrade_database_schema() -> None:
+    """Apply pending Alembic migrations before the bot starts accepting updates."""
+    project_root = Path(__file__).resolve().parents[2]
+    alembic_config = Config(str(project_root / "alembic.ini"))
+    command.upgrade(alembic_config, "head")
 
 
 async def main() -> None:
@@ -23,6 +33,7 @@ async def main() -> None:
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
     )
     logger = logging.getLogger(__name__)
+    await asyncio.to_thread(upgrade_database_schema)
     engine = create_database_engine(settings.database_url)
     session_factory = create_session_factory(engine)
     bot = Bot(token=settings.bot_token)
