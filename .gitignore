@@ -1,4 +1,28 @@
-tracker.db
+# Secrets
+.env
+.env.*
+!.env.example
 BOT_TOKEN.env
-msedgedriver.exe
-*.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Runtime data
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
