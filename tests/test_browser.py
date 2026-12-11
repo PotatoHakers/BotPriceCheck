@@ -62,6 +62,28 @@ def test_parse_product_page_reads_json_ld_offers() -> None:
     assert snapshot.title == "Example headphones"
 
 
+def test_parser_does_not_treat_unrelated_offer_price_as_product_price() -> None:
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Offer",
+        "name": "Shipping service",
+        "price": "4.99",
+        "priceCurrency": "BYN"
+      }
+      </script>
+    </head><body><h1>Product without price</h1></body></html>
+    """
+    with pytest.raises(PriceNotFoundError):
+        parse_product_page(
+            html,
+            marketplace=Marketplace.ONLINER,
+            url="https://catalog.onliner.by/headphones/example",
+        )
+
+
 def test_parse_product_page_rejects_missing_price() -> None:
     with pytest.raises(PriceNotFoundError):
         parse_product_page(
