@@ -6,7 +6,7 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.filters import Command, CommandStart
-from aiogram.types import BotCommand, CallbackQuery, Message
+from aiogram.types import BotCommand, CallbackQuery, ForceReply, Message
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from botpricecheck.keyboards import (
