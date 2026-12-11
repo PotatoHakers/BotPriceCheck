@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import func, select
@@ -171,6 +172,12 @@ class CheckJobRepository:
             )
         )
         if existing is not None:
+            if existing.status == "pending":
+                existing.scheduled_at = min(
+                    existing.scheduled_at,
+                    datetime.now(timezone.utc),
+                )
+                await self.session.flush()
             return existing
 
         job = CheckJob(listing_id=listing_id, status="pending")
