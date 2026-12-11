@@ -176,10 +176,9 @@ class CheckJobRepository:
                 existing.status == "pending"
                 and not (existing.last_error or "").startswith("ACCESS_RESTRICTED:")
             ):
-                existing.scheduled_at = min(
-                    existing.scheduled_at,
-                    datetime.now(timezone.utc),
-                )
+                # SQLite stores timezone-aware timestamps as naive values;
+                # assign the current UTC time directly instead of comparing them.
+                existing.scheduled_at = datetime.now(timezone.utc)
                 await self.session.flush()
             return existing
 
