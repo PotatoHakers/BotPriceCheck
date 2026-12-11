@@ -109,15 +109,25 @@ async def process_job(
                     )
                 ).all()
                 for subscription in subscriptions:
-                    session.add(
-                        NotificationEvent(
-                            subscription_id=subscription.id,
-                            price_observation_id=observation.id,
-                            event_type="target_price_reached",
-                            dedupe_key=f"target:{subscription.id}:{observation.id}",
-                            status="pending",
-                        )
-                    )
+                    target_price = subscription.target_price
+                    if target_price is None:
+                        continue
+                    if snapshot.price <= target_price:
+                        if subscription.last_notified_price is None:
+                            session.add(
+                                NotificationEvent(
+                                    subscription_id=subscription.id,
+                                    price_observation_id=observation.id,
+                                    event_type="target_price_reached",
+                                    dedupe_key=f"target:{subscription.id}:{observation.id}",
+                                    status="pending",
+                                )
+                            )
+                            subscription.last_notified_price = snapshot.price
+                    else:
+                        # Notify again only after the price rises above the target
+                        # and subsequently crosses it for a new time.
+                        subscription.last_notified_price = None
             job.status = "succeeded"
             job.last_error = None
             job.finished_at = datetime.now(timezone.utc)
