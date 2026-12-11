@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 POLL_INTERVAL_SECONDS = 5
 MAX_JOB_ATTEMPTS = 5
 BASE_RETRY_SECONDS = 30
+CHECK_INTERVAL = timedelta(hours=1)
 
 
 async def claim_due_job(session_factory: async_sessionmaker[AsyncSession]) -> int | None:
@@ -120,6 +121,22 @@ async def process_job(
             job.status = "succeeded"
             job.last_error = None
             job.finished_at = datetime.now(timezone.utc)
+            has_active_subscriptions = await session.scalar(
+                select(Subscription.id)
+                .where(
+                    Subscription.listing_id == listing_id,
+                    Subscription.is_active.is_(True),
+                )
+                .limit(1)
+            )
+            if has_active_subscriptions is not None:
+                session.add(
+                    CheckJob(
+                        listing_id=listing_id,
+                        status="pending",
+                        scheduled_at=datetime.now(timezone.utc) + CHECK_INTERVAL,
+                    )
+                )
     except Exception as exc:
         logger.warning("Price check job %s failed: %s", job_id, exc)
         async with session_factory() as session, session.begin():
