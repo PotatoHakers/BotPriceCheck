@@ -164,6 +164,22 @@ async def process_job(
             job.finished_at = datetime.now(timezone.utc)
             if job.attempts >= MAX_JOB_ATTEMPTS:
                 job.status = "failed"
+                has_active_subscriptions = await session.scalar(
+                    select(Subscription.id)
+                    .where(
+                        Subscription.listing_id == job.listing_id,
+                        Subscription.is_active.is_(True),
+                    )
+                    .limit(1)
+                )
+                if has_active_subscriptions is not None:
+                    session.add(
+                        CheckJob(
+                            listing_id=job.listing_id,
+                            status="pending",
+                            scheduled_at=datetime.now(timezone.utc) + CHECK_INTERVAL,
+                        )
+                    )
             else:
                 job.status = "pending"
                 delay = BASE_RETRY_SECONDS * (2 ** (job.attempts - 1))
