@@ -2,7 +2,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from botpricecheck.adapters import AdapterRegistry, MarketplaceAdapterError
@@ -29,8 +29,16 @@ async def claim_due_job(session_factory: async_sessionmaker[AsyncSession]) -> in
         job = await session.scalar(
             select(CheckJob)
             .where(
-                CheckJob.status == "pending",
-                CheckJob.scheduled_at <= now,
+                or_(
+                    and_(
+                        CheckJob.status == "pending",
+                        CheckJob.scheduled_at <= now,
+                    ),
+                    and_(
+                        CheckJob.status == "running",
+                        CheckJob.started_at <= now - timedelta(minutes=10),
+                    ),
+                )
             )
             .order_by(CheckJob.scheduled_at, CheckJob.id)
             .with_for_update(skip_locked=True)
