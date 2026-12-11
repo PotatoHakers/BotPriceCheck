@@ -120,7 +120,10 @@ async def process_job(
                     if target_price is None:
                         continue
                     if snapshot.price <= target_price:
-                        if subscription.last_notified_price is None:
+                        if (
+                            subscription.last_notified_price is None
+                            or snapshot.price < subscription.last_notified_price
+                        ):
                             session.add(
                                 NotificationEvent(
                                     subscription_id=subscription.id,
