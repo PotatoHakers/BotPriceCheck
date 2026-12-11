@@ -57,11 +57,19 @@ async def add_watch(
             )
 
         subscription = await subscriptions.get_for_user_listing(user.id, listing.id)
-        created = subscription is None
+        created = subscription is None or not subscription.is_active
         if subscription is None:
             subscription = await subscriptions.create(
                 user.id, listing.id, target_price
             )
+        elif not subscription.is_active:
+            subscription.is_active = True
+            subscription.target_price = target_price
+            subscription.notify_on_drop = target_price is not None
+            subscription.last_notified_price = None
+            await session.flush()
+
+        if created:
             await jobs.enqueue_listing(listing.id)
 
         return WatchResult(
