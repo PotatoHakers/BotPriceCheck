@@ -51,6 +51,7 @@ async def main() -> None:
                 headless=settings.browser_headless,
                 page_load_timeout=settings.browser_page_load_timeout,
                 min_request_interval=settings.browser_min_request_interval,
+                browser_binary=settings.browser_binary,
             )
             await browser.start()
             registry = build_browser_registry(browser)
