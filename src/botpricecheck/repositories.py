@@ -172,7 +172,10 @@ class CheckJobRepository:
             )
         )
         if existing is not None:
-            if existing.status == "pending":
+            if (
+                existing.status == "pending"
+                and not (existing.last_error or "").startswith("ACCESS_RESTRICTED:")
+            ):
                 existing.scheduled_at = min(
                     existing.scheduled_at,
                     datetime.now(timezone.utc),
