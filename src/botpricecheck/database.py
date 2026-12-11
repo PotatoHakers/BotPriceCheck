@@ -115,6 +115,7 @@ class Subscription(Base):
         ForeignKey("marketplace_listings.id", ondelete="CASCADE"), nullable=False
     )
     target_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    display_name: Mapped[str | None] = mapped_column(String(500))
     notify_on_drop: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_notified_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
