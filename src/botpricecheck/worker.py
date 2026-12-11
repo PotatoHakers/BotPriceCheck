@@ -5,7 +5,12 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from botpricecheck.adapters import AdapterRegistry, MarketplaceAdapterError
+from botpricecheck.adapters import (
+    AdapterRegistry,
+    MarketplaceAccessDenied,
+    MarketplaceAdapterError,
+    MarketplaceRateLimited,
+)
 from botpricecheck.database import (
     CheckJob,
     MarketplaceListing,
@@ -165,7 +170,12 @@ async def process_job(
                 return
             job.last_error = str(exc)[:2000]
             job.finished_at = datetime.now(timezone.utc)
-            if job.attempts >= MAX_JOB_ATTEMPTS:
+            if isinstance(exc, (MarketplaceAccessDenied, MarketplaceRateLimited)):
+                # Do not keep retrying while the store presents an access challenge.
+                job.status = "pending"
+                job.attempts = 0
+                job.scheduled_at = datetime.now(timezone.utc) + CHECK_INTERVAL
+            elif job.attempts >= MAX_JOB_ATTEMPTS:
                 job.status = "failed"
                 has_active_subscriptions = await session.scalar(
                     select(Subscription.id)
