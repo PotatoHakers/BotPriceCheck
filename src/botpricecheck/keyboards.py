@@ -55,9 +55,10 @@ def watch_list_keyboard(
                 text="⬅️ Назад", callback_data=f"menu:list:page:{page - 1}"
             )
         )
-    navigation.append(
-        InlineKeyboardButton(text=f"{page + 1}/{page_count}", callback_data="menu:list")
-    )
+    if not navigation:
+        navigation.append(
+            InlineKeyboardButton(text="🔄 Обновить список", callback_data="menu:list")
+        )
     if page + 1 < page_count:
         navigation.append(
             InlineKeyboardButton(
