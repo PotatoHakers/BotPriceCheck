@@ -1,30 +1,143 @@
+import html
+import logging
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+from dataclasses import replace
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import BotCommand, CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from botpricecheck.keyboards import main_menu_keyboard
+from botpricecheck.keyboards import main_menu_keyboard, watch_actions_keyboard
 from botpricecheck.marketplace_urls import parse_listing_url
-from botpricecheck.services import add_watch, delete_watch, list_watches
+from botpricecheck.services import (
+    add_watch,
+    delete_watch,
+    get_price_trend,
+    list_user_ids_with_watches,
+    list_watches,
+    request_price_check,
+    update_watch_target,
+)
 
+logger = logging.getLogger(__name__)
 router = Router(name="main")
 
 
 def _format_price(value: Decimal | None, currency: str) -> str:
     if value is None:
-        return "ещё не проверялась"
-    return f"{value:.2f} {currency}"
+        return "пока нет замеров"
+    return f"{value:,.2f} {currency}".replace(",", " ")
+
+
+def _parse_target_price(raw_value: str) -> Decimal | None:
+    if raw_value.lower() in {"-", "off", "нет", "выкл"}:
+        return None
+    try:
+        value = Decimal(raw_value.replace(",", "."))
+    except InvalidOperation as exc:
+        raise ValueError("целевая цена должна быть числом или словом off") from exc
+    if not value.is_finite() or value <= 0:
+        raise ValueError("целевая цена должна быть больше нуля")
+    return value
+
+
+async def _build_watch_cards(
+    session: AsyncSession,
+    telegram_id: int,
+) -> list[tuple[str, int]]:
+    watches = await list_watches(session, telegram_id)
+    cards: list[tuple[str, int]] = []
+    for item in watches:
+        daily = await get_price_trend(
+            session, item["listing_id"], period=timedelta(hours=24)
+        )
+        weekly = await get_price_trend(
+            session, item["listing_id"], period=timedelta(days=7)
+        )
+        title = html.escape(str(item["title"]))
+        url = html.escape(str(item["url"]), quote=True)
+        target = (
+            _format_price(item["target_price"], item["currency"])
+            if item["target_price"] is not None
+            else "не задана"
+        )
+        current = _format_price(item["last_price"], item["currency"])
+        text = (
+            f"📦 <b>#{item['id']} · <a href=\"{url}\">{title}</a></b>\n"
+            f"🏪 Магазин: {html.escape(str(item['marketplace']))}\n"
+            f"💰 Текущая цена: <b>{html.escape(current)}</b>\n"
+            f"🎯 Целевая цена: {html.escape(target)}\n"
+            f"⏱ За сутки: {html.escape(daily.summary)}\n"
+            f"📅 За 7 дней: {html.escape(weekly.summary)}"
+        )
+        cards.append((text, item["id"]))
+    return cards
+
+
+async def _send_watches(
+    message: Message,
+    session_factory: async_sessionmaker[AsyncSession],
+    telegram_id: int,
+) -> None:
+    async with session_factory() as session:
+        cards = await _build_watch_cards(session, telegram_id)
+    if not cards:
+        await message.answer(
+            "📭 Список пока пуст. Нажми «Добавить товар», чтобы начать.",
+            reply_markup=main_menu_keyboard(),
+        )
+        return
+    await message.answer(f"📋 <b>Отслеживается товаров: {len(cards)}</b>", parse_mode="HTML")
+    for text, subscription_id in cards:
+        await message.answer(
+            text,
+            parse_mode="HTML",
+            reply_markup=watch_actions_keyboard(subscription_id),
+            disable_web_page_preview=True,
+        )
+
+
+async def send_daily_summary(
+    bot,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Send an evening digest using the computer's local timezone."""
+    async with session_factory() as session:
+        user_ids = await list_user_ids_with_watches(session)
+
+    for telegram_id in user_ids:
+        try:
+            async with session_factory() as session:
+                cards = await _build_watch_cards(session, telegram_id)
+            if not cards:
+                continue
+            await bot.send_message(
+                telegram_id,
+                f"📊 <b>Вечерняя сводка</b> · товаров: {len(cards)}",
+                parse_mode="HTML",
+            )
+            for text, subscription_id in cards:
+                await bot.send_message(
+                    telegram_id,
+                    text,
+                    parse_mode="HTML",
+                    reply_markup=watch_actions_keyboard(subscription_id),
+                    disable_web_page_preview=True,
+                )
+        except Exception:
+            logger.exception("Could not send daily summary to Telegram user %s", telegram_id)
 
 
 @router.message(CommandStart())
 async def command_start(message: Message) -> None:
     await message.answer(
-        "👋 Добро пожаловать в BotPriceCheck 2.0!\n\n"
-        "Здесь можно собирать товары из разных магазинов и настраивать целевые цены.\n"
-        "Добавление ссылки уже работает; получение цен подключим отдельными разрешёнными "
-        "интеграциями.",
+        "👋 <b>BotPriceCheck запущен</b>\n\n"
+        "Добавляй товары из Ozon, Wildberries и Onliner, задавай желаемую цену "
+        "и получай уведомления, когда она будет достигнута.\n\n"
+        "Выбери действие в меню ниже.",
+        parse_mode="HTML",
         reply_markup=main_menu_keyboard(),
     )
 
@@ -32,21 +145,28 @@ async def command_start(message: Message) -> None:
 @router.message(Command("help"))
 async def command_help(message: Message) -> None:
     await message.answer(
-        "Команды:\n"
-        "/add HTTPS-ссылка [целевая_цена] — добавить товар\n"
-        "/list — показать мои товары\n"
-        "/del ID — отключить отслеживание\n\n"
-        "Целевая цена необязательна. Валюта определяется по магазину."
+        "<b>Команды BotPriceCheck</b>\n\n"
+        "/add URL [ЦЕНА] [НАЗВАНИЕ] — добавить товар\n"
+        "/list — товары и динамика цен\n"
+        "/check — проверить все товары сейчас\n"
+        "/edit ID ЦЕНА — изменить целевую цену\n"
+        "/edit ID off — отключить уведомления о целевой цене\n"
+        "/del ID — удалить товар из отслеживания\n\n"
+        "Можно также пользоваться кнопками под каждым товаром.",
+        parse_mode="HTML",
+        reply_markup=main_menu_keyboard(),
     )
 
 
 @router.callback_query(F.data == "menu:add")
 async def menu_add(callback: CallbackQuery) -> None:
     await callback.answer()
-    if callback.message:
+    if isinstance(callback.message, Message):
         await callback.message.answer(
-            "Отправь команду:\n/add HTTPS-ссылка [целевая_цена]\n\n"
-            "Например: /add https://catalog.onliner.by/... 250"
+            "Отправь команду:\n<code>/add HTTPS-ссылка [целевая_цена] [название]</code>\n\n"
+            "Например: <code>/add https://www.ozon.ru/product/example-123/ 15000 Телевизор</code>\n"
+            "Без целевой цены можно отправить только ссылку.",
+            parse_mode="HTML",
         )
 
 
@@ -56,18 +176,85 @@ async def menu_list(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     await callback.answer()
-    if callback.from_user is None or callback.message is None:
+    if callback.from_user is not None and isinstance(callback.message, Message):
+        await _send_watches(callback.message, session_factory, callback.from_user.id)
+
+
+@router.callback_query(F.data == "menu:check")
+async def menu_check(
+    callback: CallbackQuery,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    if callback.from_user is None:
+        await callback.answer()
         return
     async with session_factory() as session:
-        watches = await list_watches(session, callback.from_user.id)
-    await _send_watches(callback.message, watches)
+        count = await request_price_check(session, telegram_id=callback.from_user.id)
+    await callback.answer("Проверка поставлена в очередь." if count else "Список пуст.")
+    if isinstance(callback.message, Message):
+        await callback.message.answer(
+            f"🔄 Поставил в очередь проверку для {count} товаров."
+            if count
+            else "Сначала добавь товар в список."
+        )
 
 
 @router.callback_query(F.data == "menu:help")
 async def menu_help(callback: CallbackQuery) -> None:
     await callback.answer()
-    if callback.message:
+    if isinstance(callback.message, Message):
         await command_help(callback.message)
+
+
+@router.callback_query(F.data.startswith("watch:"))
+async def watch_action(
+    callback: CallbackQuery,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    if callback.from_user is None or not isinstance(callback.message, Message):
+        await callback.answer()
+        return
+    parts = (callback.data or "").split(":")
+    if len(parts) != 3 or not parts[2].isdigit():
+        await callback.answer("Некорректное действие.", show_alert=True)
+        return
+    action, subscription_id = parts[1], int(parts[2])
+
+    if action == "check":
+        async with session_factory() as session:
+            count = await request_price_check(
+                session,
+                telegram_id=callback.from_user.id,
+                subscription_id=subscription_id,
+            )
+        await callback.answer(
+            "Проверка добавлена в очередь." if count else "Товар не найден."
+        )
+        return
+
+    if action == "edit":
+        await callback.answer()
+        await callback.message.answer(
+            f"Чтобы изменить цель, отправь <code>/edit {subscription_id} 15000</code>.\n"
+            f"Чтобы отключить целевое уведомление: <code>/edit {subscription_id} off</code>.",
+            parse_mode="HTML",
+        )
+        return
+
+    if action == "delete":
+        async with session_factory() as session:
+            deleted = await delete_watch(
+                session,
+                telegram_id=callback.from_user.id,
+                subscription_id=subscription_id,
+            )
+        await callback.answer("Отслеживание отключено." if deleted else "Товар не найден.")
+        if deleted:
+            await callback.message.edit_reply_markup(reply_markup=None)
+            await callback.message.answer("Товар удалён из твоего списка.")
+        return
+
+    await callback.answer("Неизвестное действие.", show_alert=True)
 
 
 @router.message(Command("add"))
@@ -78,20 +265,27 @@ async def command_add(
     if message.from_user is None or not message.text:
         return
 
-    parts = message.text.split(maxsplit=2)
+    parts = message.text.split(maxsplit=3)
     if len(parts) < 2:
-        await message.answer("Формат: /add HTTPS-ссылка [целевая_цена]")
+        await message.answer("Формат: /add HTTPS-ссылка [целевая_цена] [название]")
         return
 
     try:
         parsed_url = parse_listing_url(parts[1])
-        target_price = None
+        target_price: Decimal | None = None
+        custom_title: str | None = None
         if len(parts) == 3:
-            target_price = Decimal(parts[2].replace(",", "."))
-            if not target_price.is_finite() or target_price <= 0:
-                raise ValueError("Целевая цена должна быть положительным числом.")
+            try:
+                target_price = _parse_target_price(parts[2])
+            except ValueError:
+                custom_title = parts[2]
+        elif len(parts) == 4:
+            target_price = _parse_target_price(parts[2])
+            custom_title = parts[3]
+        if custom_title:
+            parsed_url = replace(parsed_url, title_hint=custom_title.strip()[:500])
     except (ValueError, InvalidOperation) as exc:
-        await message.answer(f"Не удалось добавить товар: {exc}")
+        await message.answer(f"Не удалось добавить товар: {html.escape(str(exc))}")
         return
 
     async with session_factory() as session:
@@ -105,16 +299,19 @@ async def command_add(
 
     if result.created:
         await message.answer(
-            "✅ Товар добавлен в список.\n"
-            f"Магазин: {result.marketplace}\n"
-            f"Название по ссылке: {result.title}\n"
-            f"Цель: {_format_price(target_price, result.currency)}\n\n"
-            "Ссылка сохранена, задача проверки поставлена в очередь. "
-            "Автоматическое получение цен включится после подключения разрешённого "
-            "источника данных для этого магазина."
+            "✅ <b>Товар добавлен</b>\n"
+            f"📦 {html.escape(result.title)}\n"
+            f"🏪 {html.escape(result.marketplace)}\n"
+            f"🎯 Цель: {html.escape(_format_price(target_price, result.currency))}\n\n"
+            "Первая проверка поставлена в очередь.",
+            parse_mode="HTML",
+            reply_markup=watch_actions_keyboard(result.subscription_id),
         )
     else:
-        await message.answer("Этот товар уже есть в твоём списке.")
+        await message.answer(
+            f"Этот товар уже отслеживается под ID {result.subscription_id}. "
+            f"Изменить цель можно командой /edit {result.subscription_id} ЦЕНА."
+        )
 
 
 @router.message(Command("list"))
@@ -122,30 +319,54 @@ async def command_list(
     message: Message,
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
+    if message.from_user is not None:
+        await _send_watches(message, session_factory, message.from_user.id)
+
+
+@router.message(Command("check"))
+async def command_check(
+    message: Message,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
     if message.from_user is None:
         return
     async with session_factory() as session:
-        watches = await list_watches(session, message.from_user.id)
-    await _send_watches(message, watches)
+        count = await request_price_check(session, telegram_id=message.from_user.id)
+    if count:
+        await message.answer(f"🔄 Поставил в очередь проверку для {count} товаров.")
+    else:
+        await message.answer("📭 Список пуст. Сначала добавь товар командой /add.")
 
 
-async def _send_watches(message: Message, watches: list[dict]) -> None:
-    if not watches:
-        await message.answer("Список пока пуст. Добавь товар командой /add.")
+@router.message(Command("edit"))
+async def command_edit(
+    message: Message,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    if message.from_user is None or not message.text:
+        return
+    parts = message.text.split(maxsplit=2)
+    if len(parts) != 3 or not parts[1].isdigit():
+        await message.answer("Формат: /edit ID ЦЕНА или /edit ID off")
+        return
+    try:
+        target_price = _parse_target_price(parts[2])
+    except ValueError as exc:
+        await message.answer(str(exc))
         return
 
-    lines = ["📋 Твои товары:"]
-    for item in watches:
-        target = _format_price(item["target_price"], item["currency"])
-        last = _format_price(item["last_price"], item["currency"])
-        lines.append(
-            f"\n#{item['id']} · {item['title']}\n"
-            f"Магазин: {item['marketplace']}\n"
-            f"Последняя цена: {last}\n"
-            f"Целевая цена: {target}\n"
-            f"{item['url']}"
+    async with session_factory() as session:
+        updated = await update_watch_target(
+            session,
+            telegram_id=message.from_user.id,
+            subscription_id=int(parts[1]),
+            target_price=target_price,
         )
-    await message.answer("\n".join(lines), disable_web_page_preview=True)
+    if not updated:
+        await message.answer("Товар с таким ID не найден в твоём списке.")
+        return
+    target = _format_price(target_price, "по магазину") if target_price else "отключена"
+    await message.answer(f"✅ Целевая цена обновлена: {target}.")
 
 
 @router.message(Command("del"))
@@ -168,4 +389,18 @@ async def command_delete(
         )
     await message.answer(
         "Отслеживание отключено." if deleted else "Товар с таким ID не найден."
+    )
+
+
+async def register_bot_commands(bot) -> None:
+    await bot.set_my_commands(
+        [
+            BotCommand(command="start", description="Открыть главное меню"),
+            BotCommand(command="add", description="Добавить товар"),
+            BotCommand(command="list", description="Мои товары и аналитика"),
+            BotCommand(command="check", description="Проверить цены сейчас"),
+            BotCommand(command="edit", description="Изменить целевую цену"),
+            BotCommand(command="del", description="Удалить товар"),
+            BotCommand(command="help", description="Помощь"),
+        ]
     )
