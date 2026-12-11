@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from bs4 import BeautifulSoup
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException, WebDriverException
+from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
 from botpricecheck.adapters import (
@@ -131,6 +132,24 @@ class SeleniumBrowser:
             logger.warning("Page load timed out; inspecting the loaded document: %s", url)
         except WebDriverException as exc:
             raise MarketplaceAdapterError(f"Chrome could not load the product page: {exc}") from exc
+
+        try:
+            WebDriverWait(self._driver, min(8, self.page_load_timeout)).until(
+                lambda driver: any(
+                    driver.find_elements(By.CSS_SELECTOR, selector)
+                    for selector in (
+                        'meta[property="product:price:amount"]',
+                        'meta[property="og:price:amount"]',
+                        'meta[itemprop="price"]',
+                        '[itemprop="price"]',
+                        'script[type="application/ld+json"]',
+                    )
+                )
+            )
+        except TimeoutException:
+            # Some pages expose their price only in custom data after page load.
+            # The parser will return a controlled "price not found" result.
+            pass
 
         return BrowserPage(
             url=self._driver.current_url,
@@ -333,6 +352,16 @@ class BrowserMarketplaceAdapter:
             raise MarketplaceAdapterError("This URL belongs to a different marketplace.")
 
         page = await self._browser.fetch(url)
+        requested_host = urlparse(url).hostname or ""
+        loaded_host = urlparse(page.url).hostname or ""
+        if not (
+            loaded_host == requested_host
+            or loaded_host.endswith(f".{requested_host}")
+            or requested_host.endswith(f".{loaded_host}")
+        ):
+            raise MarketplaceAccessDenied(
+                "The browser was redirected outside the product domain."
+            )
         try:
             return parse_product_page(
                 page.html,
