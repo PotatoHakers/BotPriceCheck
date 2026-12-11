@@ -172,8 +172,7 @@ class SeleniumBrowser:
             finally:
                 self._last_request_at = time.monotonic()
 
-        content = f"{page.title}\n{page.html[:200_000]}".lower()
-        if any(marker in content for marker in CHALLENGE_MARKERS):
+        if is_access_challenge(page.title, page.html):
             raise BrowserChallengeError(
                 "The marketplace returned a security check or access restriction. "
                 "The bot will not attempt to bypass it."
@@ -196,6 +195,12 @@ class SeleniumBrowser:
         finally:
             self._closed = True
             await asyncio.to_thread(self._executor.shutdown, True, cancel_futures=True)
+
+
+def is_access_challenge(title: str, html: str) -> bool:
+    visible_text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
+    content = f"{title}\n{visible_text[:10_000]}".lower()
+    return any(marker in content for marker in CHALLENGE_MARKERS)
 
 
 def _decimal_from_text(raw_value: str) -> Decimal | None:
@@ -352,15 +357,15 @@ class BrowserMarketplaceAdapter:
             raise MarketplaceAdapterError("This URL belongs to a different marketplace.")
 
         page = await self._browser.fetch(url)
-        requested_host = urlparse(url).hostname or ""
-        loaded_host = urlparse(page.url).hostname or ""
-        if not (
-            loaded_host == requested_host
-            or loaded_host.endswith(f".{requested_host}")
-            or requested_host.endswith(f".{loaded_host}")
-        ):
+        try:
+            loaded_marketplace = parse_listing_url(page.url).marketplace
+        except ValueError as exc:
             raise MarketplaceAccessDenied(
-                "The browser was redirected outside the product domain."
+                "The browser was redirected away from a product listing."
+            ) from exc
+        if loaded_marketplace is not parsed.marketplace:
+            raise MarketplaceAccessDenied(
+                "The browser was redirected to a different marketplace."
             )
         try:
             return parse_product_page(
