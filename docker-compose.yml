@@ -1,31 +1,12 @@
 services:
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: botpricecheck
-      POSTGRES_USER: botpricecheck
-      POSTGRES_PASSWORD: botpricecheck
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U botpricecheck -d botpricecheck"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-
   app:
     build: .
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://botpricecheck:botpricecheck@db:5432/botpricecheck
-    depends_on:
-      db:
-        condition: service_healthy
+      DATABASE_URL: sqlite+aiosqlite:////data/tracker.db
+      BROWSER_HEADLESS: "true"
+      CHROME_BINARY: /usr/bin/chromium
+    volumes:
+      - ./data:/data
     restart: unless-stopped
-
-volumes:
-  postgres_data:
