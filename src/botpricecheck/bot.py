@@ -2,7 +2,6 @@ import html
 import logging
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
-from dataclasses import replace
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
@@ -282,8 +281,6 @@ async def command_add(
         elif len(parts) == 4:
             target_price = _parse_target_price(parts[2])
             custom_title = parts[3]
-        if custom_title:
-            parsed_url = replace(parsed_url, title_hint=custom_title.strip()[:500])
     except (ValueError, InvalidOperation) as exc:
         await message.answer(f"Не удалось добавить товар: {html.escape(str(exc))}")
         return
@@ -295,6 +292,7 @@ async def command_add(
             username=message.from_user.username,
             parsed_url=parsed_url,
             target_price=target_price,
+            display_name=custom_title.strip()[:500] if custom_title else None,
         )
 
     if result.created:
