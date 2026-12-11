@@ -161,6 +161,86 @@ async def request_price_check(
         return len(listing_ids)
 
 
+
+def _summarize_prices(prices: list[Decimal]) -> PriceTrend:
+    if len(prices) < 2:
+        return PriceTrend("недостаточно замеров", None, None)
+
+    start_price, end_price = prices[0], prices[-1]
+    difference = end_price - start_price
+    percent = (difference / start_price * 100) if start_price else Decimal("0")
+    if end_price < start_price:
+        direction = f"↓ {abs(percent):.1f}%"
+    elif end_price > start_price:
+        direction = f"↑ {percent:.1f}%"
+    else:
+        direction = "без изменений"
+
+    return PriceTrend(
+        f"{direction} · мин. {min(prices):.2f} · макс. {max(prices):.2f}",
+        min(prices),
+        max(prices),
+    )
+
+
+async def get_price_trends(
+    session: AsyncSession,
+    listing_ids: list[int],
+) -> dict[int, tuple[PriceTrend, PriceTrend]]:
+    """Load the last seven days of history in batches instead of N+1 queries."""
+    unique_ids = list(dict.fromkeys(listing_ids))
+    if not unique_ids:
+        return {}
+
+    now = datetime.now(timezone.utc)
+    daily_since = now - timedelta(hours=24)
+    weekly_since = now - timedelta(days=7)
+    collected: dict[int, list[tuple[Decimal, datetime]]] = {
+        listing_id: [] for listing_id in unique_ids
+    }
+
+    # Stay below SQLite's traditional bound-parameter limit for large watch lists.
+    for start in range(0, len(unique_ids), 500):
+        chunk = unique_ids[start : start + 500]
+        rows = (
+            await session.execute(
+                select(
+                    PriceObservation.listing_id,
+                    PriceObservation.price,
+                    PriceObservation.observed_at,
+                )
+                .where(
+                    PriceObservation.listing_id.in_(chunk),
+                    PriceObservation.observed_at >= weekly_since,
+                )
+                .order_by(
+                    PriceObservation.listing_id,
+                    PriceObservation.observed_at,
+                    PriceObservation.id,
+                )
+            )
+        ).all()
+        for row in rows:
+            collected[row.listing_id].append((row.price, row.observed_at))
+
+    result: dict[int, tuple[PriceTrend, PriceTrend]] = {}
+    for listing_id, observations in collected.items():
+        weekly_prices = [price for price, _ in observations]
+        daily_prices = [
+            price
+            for price, observed_at in observations
+            if (
+                observed_at.replace(tzinfo=timezone.utc)
+                if observed_at.tzinfo is None
+                else observed_at
+            ) >= daily_since
+        ]
+        result[listing_id] = (
+            _summarize_prices(daily_prices),
+            _summarize_prices(weekly_prices),
+        )
+    return result
+
 async def get_price_trend(
     session: AsyncSession,
     listing_id: int,
@@ -178,25 +258,7 @@ async def get_price_trend(
             .order_by(PriceObservation.observed_at, PriceObservation.id)
         )
     ).all()
-    if len(rows) < 2:
-        return PriceTrend("недостаточно замеров", None, None)
-
-    prices = [row.price for row in rows]
-    start_price, end_price = prices[0], prices[-1]
-    difference = end_price - start_price
-    percent = (difference / start_price * 100) if start_price else Decimal("0")
-    if end_price < start_price:
-        direction = f"↓ {abs(percent):.1f}%"
-    elif end_price > start_price:
-        direction = f"↑ {percent:.1f}%"
-    else:
-        direction = "без изменений"
-
-    return PriceTrend(
-        f"{direction} · мин. {min(prices):.2f} · макс. {max(prices):.2f}",
-        min(prices),
-        max(prices),
-    )
+    return _summarize_prices([row.price for row in rows])
 
 
 async def list_user_ids_with_watches(session: AsyncSession) -> list[int]:
