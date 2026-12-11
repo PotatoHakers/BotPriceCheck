@@ -19,6 +19,8 @@ A modular Telegram price tracker. Development is performed directly in GitHub on
 - `database.py` — SQLAlchemy models and async sessions.
 - `marketplace_urls.py` — strict URL recognition for supported stores.
 - `adapters.py` — common contract for marketplace data providers.
+- `worker.py` — scheduled price checks, retries and recovery of interrupted jobs.
+- `notifications.py` — durable Telegram notification outbox with retries and recovery.
 - `migrations/` — versioned PostgreSQL schema.
 
 The schema separates normalized products from marketplace listings, stores immutable price observations, maintains subscriptions, and has durable check-job and notification-outbox tables.
@@ -31,7 +33,7 @@ The schema separates normalized products from marketplace listings, stores immut
 - `/del ID` — deactivate a subscription.
 - `/help` — show command help.
 
-Adding a listing validates its marketplace domain, saves the listing and subscription transactionally, and enqueues a check job. A background worker and live marketplace data providers are separate upcoming components; until they are configured, a saved listing will not receive an automatically refreshed price.
+Adding a listing validates its marketplace domain, saves the listing and subscription transactionally, and enqueues a check job. The Telegram notification worker is started with the bot. Price checks start only when a permitted provider is registered; with no provider configured, queued price checks remain pending rather than sending misleading failure alerts.
 
 ## CI checks
 
@@ -41,7 +43,7 @@ See the [Actions tab](https://github.com/PotatoHakers/BotPriceCheck/actions) for
 
 ## Marketplace access policy
 
-No live scraper is enabled by default. Ozon, Wildberries and Onliner connectors must use official APIs, partner integrations or other data feeds whose terms explicitly allow the intended price-monitoring use. The project does not disguise automated traffic or bypass anti-bot controls.
+No live scraper is enabled by default. Ozon Seller API is intended for seller-account operations; Ozon describes its Statistics API as a data service for independent analytics and directs commercial access requests to its data team. Wildberries Prices and Discounts API returns a seller’s own product data. Onliner B2B API is intended for shops and importers. These APIs do not automatically authorize tracking arbitrary third-party listings. Connectors must use APIs, partner integrations or feeds whose terms explicitly allow the intended monitoring use. The project does not disguise automated traffic or bypass anti-bot controls.\n\nProvider references: [Ozon Seller API](https://docs.ozon.ru/global/en/api/intro/), [Ozon Statistics API access](https://dev.ozon.ru/news/256-Novyi-API-dlia-polucheniia-dannykh-Statistics-API/), [Wildberries API](https://dev.wildberries.ru/docs/openapi/item-management), [Onliner B2B API](https://github.com/onlinerby/onliner-b2b-api).
 
 ## Secrets
 
