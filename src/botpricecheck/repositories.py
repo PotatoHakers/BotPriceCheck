@@ -1,0 +1,167 @@
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from botpricecheck.database import (
+    CheckJob,
+    MarketplaceListing,
+    PriceObservation,
+    Product,
+    Subscription,
+    User,
+)
+
+
+class UserRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def get_by_telegram_id(self, telegram_id: int) -> User | None:
+        return await self.session.scalar(
+            select(User).where(User.telegram_id == telegram_id)
+        )
+
+    async def create(self, telegram_id: int, username: str | None) -> User:
+        user = User(telegram_id=telegram_id, username=username)
+        self.session.add(user)
+        await self.session.flush()
+        return user
+
+
+class ListingRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def get_by_marketplace_url(
+        self, marketplace: str, url: str
+    ) -> MarketplaceListing | None:
+        return await self.session.scalar(
+            select(MarketplaceListing).where(
+                MarketplaceListing.marketplace == marketplace,
+                MarketplaceListing.url == url,
+            )
+        )
+
+    async def create(
+        self,
+        *,
+        product_title: str,
+        marketplace: str,
+        url: str,
+        currency: str,
+    ) -> MarketplaceListing:
+        product = Product(title=product_title)
+        self.session.add(product)
+        await self.session.flush()
+
+        listing = MarketplaceListing(
+            product_id=product.id,
+            marketplace=marketplace,
+            url=url,
+            title=product_title,
+            currency=currency,
+            is_available=None,
+        )
+        self.session.add(listing)
+        await self.session.flush()
+        return listing
+
+
+class SubscriptionRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def get_for_user_listing(
+        self, user_id: int, listing_id: int
+    ) -> Subscription | None:
+        return await self.session.scalar(
+            select(Subscription).where(
+                Subscription.user_id == user_id,
+                Subscription.listing_id == listing_id,
+            )
+        )
+
+    async def create(
+        self, user_id: int, listing_id: int, target_price
+    ) -> Subscription:
+        subscription = Subscription(
+            user_id=user_id,
+            listing_id=listing_id,
+            target_price=target_price,
+            notify_on_drop=target_price is not None,
+        )
+        self.session.add(subscription)
+        await self.session.flush()
+        return subscription
+
+    async def list_active_for_telegram_user(
+        self, telegram_id: int
+    ) -> list[dict[str, Any]]:
+        latest_price = (
+            select(PriceObservation.price)
+            .where(PriceObservation.listing_id == MarketplaceListing.id)
+            .order_by(PriceObservation.observed_at.desc(), PriceObservation.id.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        statement = (
+            select(
+                Subscription.id,
+                Subscription.target_price,
+                MarketplaceListing.title,
+                MarketplaceListing.marketplace,
+                MarketplaceListing.url,
+                MarketplaceListing.currency,
+                latest_price.label("last_price"),
+            )
+            .join(User, User.id == Subscription.user_id)
+            .join(MarketplaceListing, MarketplaceListing.id == Subscription.listing_id)
+            .where(
+                User.telegram_id == telegram_id,
+                Subscription.is_active.is_(True),
+            )
+            .order_by(Subscription.created_at.desc())
+        )
+        rows = (await self.session.execute(statement)).all()
+        return [
+            {
+                "id": row.id,
+                "target_price": row.target_price,
+                "title": row.title,
+                "marketplace": row.marketplace,
+                "url": row.url,
+                "currency": row.currency,
+                "last_price": row.last_price,
+            }
+            for row in rows
+        ]
+
+    async def deactivate_for_telegram_user(
+        self, telegram_id: int, subscription_id: int
+    ) -> bool:
+        subscription = await self.session.scalar(
+            select(Subscription)
+            .join(User, User.id == Subscription.user_id)
+            .where(
+                User.telegram_id == telegram_id,
+                Subscription.id == subscription_id,
+                Subscription.is_active.is_(True),
+            )
+        )
+        if subscription is None:
+            return False
+        subscription.is_active = False
+        await self.session.flush()
+        return True
+
+
+class CheckJobRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def enqueue_listing(self, listing_id: int) -> CheckJob:
+        job = CheckJob(listing_id=listing_id, status="pending")
+        self.session.add(job)
+        await self.session.flush()
+        return job
