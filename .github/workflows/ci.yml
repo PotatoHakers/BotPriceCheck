@@ -8,22 +8,8 @@ on:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: botpricecheck
-          POSTGRES_USER: botpricecheck
-          POSTGRES_PASSWORD: botpricecheck
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U botpricecheck -d botpricecheck"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
-      DATABASE_URL: postgresql+asyncpg://botpricecheck:botpricecheck@localhost:5432/botpricecheck
+      DATABASE_URL: sqlite+aiosqlite:///./tracker-ci.db
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
