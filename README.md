@@ -1,51 +1,66 @@
 # BotPriceCheck 2.0
 
-A modular Telegram price tracker. Development is performed directly in GitHub on the `refactor/v2` branch; GitHub Actions runs lint, tests and PostgreSQL migrations for each update.
+Telegram-бот для отслеживания цен на товары с Ozon, Wildberries и Onliner.
 
-## Stack
+Разработка ведётся в ветке `refactor/v2`. Основная версия `master` пока не затрагивается.
 
-- Python 3.12+
-- aiogram 3
-- SQLite (local `tracker.db` file)
-- SQLAlchemy 2 async over a local SQLite file
-- Alembic
-- pytest and Ruff
+## Возможности
 
-## Architecture
+- Добавление товара по HTTPS-ссылке.
+- Проверка цены через обычный браузер Google Chrome.
+- Одна переиспользуемая сессия Chrome вместо запуска браузера для каждого товара.
+- Целевая цена и уведомление в Telegram при её достижении.
+- История замеров и динамика цены за 24 часа и 7 дней.
+- Ручная проверка всех товаров или одного товара.
+- Изменение целевой цены, удаление товара и повторное включение отслеживания.
+- Ежедневная сводка в 19:00 по локальному времени компьютера.
+- Локальная база SQLite — отдельный сервер базы данных не нужен.
 
-- `bot.py` — Telegram commands and callbacks.
-- `services.py` — application use cases.
-- `repositories.py` — database access.
-- `database.py` — SQLAlchemy models and async sessions.
-- `marketplace_urls.py` — strict URL recognition for supported stores.
-- `adapters.py` — marketplace access error handling and adapter registry.
-- `browser.py` — one reusable, ordinary Chrome session and product metadata parser.
-- `worker.py` — scheduled price checks, retries and recovery of interrupted jobs.
-- `notifications.py` — durable Telegram notification outbox with retries and recovery.
-- `migrations/` — versioned PostgreSQL schema.
+## Команды
 
-The local SQLite database separates listings, per-user subscriptions, immutable price observations, scheduled checks and notification events. SQLite runs without a separate database server.
+- `/start` — открыть главное меню.
+- `/add URL [ЦЕНА] [НАЗВАНИЕ]` — добавить товар.
+- `/list` — показать товары, цены и динамику.
+- `/check` — поставить все товары в очередь проверки.
+- `/edit ID ЦЕНА` — изменить целевую цену.
+- `/edit ID off` — отключить уведомления по целевой цене.
+- `/del ID` — выключить отслеживание товара.
+- `/help` — показать помощь.
 
-## Telegram commands
+Под каждым товаром есть кнопки ручной проверки, изменения цели и удаления.
 
-- `/start` — open the main menu.
-- `/add HTTPS_URL [TARGET_PRICE]` — save a listing and optional target price.
-- `/list` — list active subscriptions.
-- `/del ID` — deactivate a subscription.
-- `/help` — show command help.
+## Браузер
 
-Adding a listing validates its marketplace domain, saves the listing and subscription transactionally, and enqueues a check job. The Telegram notification worker is started with the bot. Price checks start only when a permitted provider is registered; with no provider configured, queued price checks remain pending rather than sending misleading failure alerts.
+Используется стандартный Selenium + установленный Google Chrome. Chrome запускается один раз и используется повторно. Проверки выполняются последовательно с интервалом, чтобы не создавать лишнюю нагрузку на сайты.
 
-## CI checks
+Цена извлекается из структурированных данных страницы: Schema.org, Open Graph и стандартных price-метатегов. Случайные числа из текста страницы не выбираются. У разных карточек и региональных версий магазинов разметка может отличаться; если надёжной цены в HTML нет, замер не записывается.
 
-GitHub Actions runs on pushes to `master` and `refactor/v2`, and on pull requests. It installs the application, runs Ruff, applies all Alembic migrations to a temporary SQLite database, and runs pytest.
+При CAPTCHA, ограничении частоты или другой проверке доступа бот прекращает текущую попытку и применяет повтор с увеличивающейся задержкой. Он не подделывает fingerprint браузера, не решает CAPTCHA и не обходит защиту. Использование автоматизированного браузера не гарантирует отсутствие ограничений со стороны магазина.
 
-See the [Actions tab](https://github.com/PotatoHakers/BotPriceCheck/actions) for the current result.
+## Настройки
 
-## Marketplace access policy
+Секреты хранятся только в локальном `.env`; файл с токеном нельзя добавлять в Git.
 
-No live scraper is enabled by default. Ozon Seller API is intended for seller-account operations; Ozon describes its Statistics API as a data service for independent analytics and directs commercial access requests to its data team. Wildberries Prices and Discounts API returns a seller’s own product data. Onliner B2B API is intended for shops and importers. These APIs do not automatically authorize tracking arbitrary third-party listings. At present, this branch has no live marketplace provider registered; `/add` saves the watch and queues its first check, but price polling remains inactive until an authorized data provider is configured. Connectors must use APIs, partner integrations or feeds whose terms explicitly allow the intended monitoring use. The project does not disguise automated traffic or bypass anti-bot controls. Ozon's developer guidance explicitly rejects automated parsing of its retail site and browser-facing APIs outside approved public API access. No Ozon page scraper or browser automation will be added. See [Ozon guidance on preventing API blocks](https://dev.ozon.ru/start/298-Seller-API-kak-izbezhat-blokirovok).\n\nProvider references: [Ozon Seller API](https://docs.ozon.ru/global/en/api/intro/), [Ozon Statistics API access](https://dev.ozon.ru/news/256-Novyi-API-dlia-polucheniia-dannykh-Statistics-API/), [Wildberries API](https://dev.wildberries.ru/docs/openapi/item-management), [Onliner B2B API](https://github.com/onlinerby/onliner-b2b-api).
+Основные параметры в `.env.example`:
 
-## Secrets
+- `BOT_TOKEN` — токен Telegram-бота.
+- `DATABASE_URL` — по умолчанию локальный файл `tracker.db`.
+- `BROWSER_HEADLESS=true` — скрытый запуск Chrome; `false` показывает окно браузера.
+- `CHROME_BINARY` — необязательный путь к Chrome/Chromium, если он установлен нестандартно.
+- `BROWSER_MIN_REQUEST_INTERVAL=5` — минимальная пауза между загрузками страниц.
 
-The repository contains only `.env.example`. A real `.env`, Telegram token, database dump or other credentials must never be committed. Rotate any credential that has been exposed.
+На компьютере, где запускается бот, должен быть установлен Google Chrome. Selenium может автоматически подобрать или загрузить совместимый ChromeDriver.
+
+## Проверки
+
+GitHub Actions запускает Ruff, накатывает миграции SQLite и выполняет pytest для каждого обновления ветки.
+
+## Структура
+
+- `src/botpricecheck/bot.py` — Telegram-команды и интерфейс.
+- `browser.py` — Chrome и извлечение цены из HTML.
+- `worker.py` — очередь проверок, повторы и периодические проверки.
+- `notifications.py` — очередь Telegram-уведомлений.
+- `services.py` и `repositories.py` — бизнес-логика и операции с базой.
+- `migrations/` — обновления структуры SQLite.
+- `tests/` — автоматические тесты.
