@@ -162,6 +162,7 @@ class NotificationEvent(Base):
         CheckConstraint("attempts >= 0", name="ck_notification_events_attempts_non_negative"),
         Index("ix_notification_events_status_created", "status", "created_at"),
         Index("ix_notification_events_status_retry", "status", "retry_at"),
+        Index("ix_notification_events_status_started", "status", "started_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -179,6 +180,7 @@ class NotificationEvent(Base):
     retry_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
