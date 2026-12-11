@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import logging
 import re
 import time
@@ -71,10 +72,12 @@ class SeleniumBrowser:
         headless: bool = True,
         page_load_timeout: int = 25,
         min_request_interval: float = 5.0,
+        browser_binary: str | None = None,
     ) -> None:
         self.headless = headless
         self.page_load_timeout = page_load_timeout
         self.min_request_interval = min_request_interval
+        self.browser_binary = browser_binary
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="pricecheck-chrome"
         )
@@ -89,10 +92,15 @@ class SeleniumBrowser:
 
     def _start_sync(self) -> None:
         options = webdriver.ChromeOptions()
+        if self.browser_binary:
+            options.binary_location = self.browser_binary
         if self.headless:
             options.add_argument("--headless=new")
         options.add_argument("--window-size=1440,1000")
         options.add_argument("--disable-gpu")
+        options.add_argument("--disable-dev-shm-usage")
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            options.add_argument("--no-sandbox")
         options.page_load_strategy = "eager"
         driver = webdriver.Chrome(options=options)
         driver.set_page_load_timeout(self.page_load_timeout)
