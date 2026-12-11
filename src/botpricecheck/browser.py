@@ -125,10 +125,17 @@ class SeleniumBrowser:
         except TimeoutException as exc:
             # Selenium may time out after the DOM became usable. Keep the page
             # only if the browser actually navigated to the requested URL.
-            expected_host = urlparse(url).hostname
-            loaded_host = urlparse(self._driver.current_url).hostname
-            if not expected_host or loaded_host != expected_host:
-                raise MarketplaceAdapterError("The product page timed out to load.") from exc
+            try:
+                expected_marketplace = parse_listing_url(url).marketplace
+                loaded_marketplace = parse_listing_url(self._driver.current_url).marketplace
+            except ValueError:
+                raise MarketplaceAdapterError(
+                    "The browser did not remain on a supported product page after timeout."
+                ) from exc
+            if loaded_marketplace is not expected_marketplace:
+                raise MarketplaceAdapterError(
+                    "The browser was redirected to a different marketplace after timeout."
+                ) from exc
             logger.warning("Page load timed out; inspecting the loaded document: %s", url)
         except WebDriverException as exc:
             raise MarketplaceAdapterError(f"Chrome could not load the product page: {exc}") from exc
@@ -160,10 +167,9 @@ class SeleniumBrowser:
     async def fetch(self, url: str) -> BrowserPage:
         if self._closed:
             raise RuntimeError("Browser session has been closed.")
-        if self._driver is None:
-            await self.start()
-
         async with self._lock:
+            if self._driver is None:
+                await self.start()
             elapsed = time.monotonic() - self._last_request_at
             if elapsed < self.min_request_interval:
                 await asyncio.sleep(self.min_request_interval - elapsed)
@@ -190,8 +196,9 @@ class SeleniumBrowser:
         if self._closed:
             return
         try:
-            if self._driver is not None:
-                await self._run(self._close_sync)
+            async with self._lock:
+                if self._driver is not None:
+                    await self._run(self._close_sync)
         finally:
             self._closed = True
             await asyncio.to_thread(self._executor.shutdown, True, cancel_futures=True)
@@ -248,9 +255,7 @@ def _structured_product(soup: BeautifulSoup) -> tuple[str | None, str | None, st
         for node in _json_values(data):
             node_type = node.get("@type", [])
             types = node_type if isinstance(node_type, list) else [node_type]
-            if "Product" not in types and not any(
-                key in node for key in ("offers", "price", "lowPrice")
-            ):
+            if not any(item in {"Product", "ProductGroup"} for item in types):
                 continue
             name = node.get("name") if isinstance(node.get("name"), str) else None
             offer = node.get("offers")
@@ -262,6 +267,10 @@ def _structured_product(soup: BeautifulSoup) -> tuple[str | None, str | None, st
                 currency = item.get("priceCurrency")
                 if price is not None:
                     return name, str(price), str(currency) if currency else None
+            direct_price = node.get("price") or node.get("lowPrice")
+            if direct_price is not None:
+                currency = node.get("priceCurrency")
+                return name, str(direct_price), str(currency) if currency else None
     return None, None, None
 
 
