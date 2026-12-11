@@ -106,7 +106,7 @@ async def _render_watch_page(
         f"📋 <b>Твои товары · {len(cards)}</b>\n"
         f"<i>Страница {page + 1} из {page_count}</i>\n\n"
     )
-    body = "\\n\\n".join(text for text, _ in visible_cards)
+    body = "\n\n".join(text for text, _ in visible_cards)
     keyboard = watch_list_keyboard(
         [subscription_id for _, subscription_id in visible_cards],
         page=page,
