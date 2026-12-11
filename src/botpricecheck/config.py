@@ -13,7 +13,7 @@ class Settings(BaseSettings):
 
     bot_token: str | None = None
     database_url: str = (
-        "postgresql+asyncpg://botpricecheck:botpricecheck@localhost:5432/botpricecheck"
+        "sqlite+aiosqlite:///./tracker.db"
     )
     app_env: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
