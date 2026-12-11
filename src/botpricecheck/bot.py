@@ -363,8 +363,11 @@ async def command_edit(
     if not updated:
         await message.answer("Товар с таким ID не найден в твоём списке.")
         return
-    target = _format_price(target_price, "по магазину") if target_price else "отключена"
-    await message.answer(f"✅ Целевая цена обновлена: {target}.")
+    target = f"{target_price:,.2f}".replace(",", " ") if target_price else "отключена"
+    await message.answer(
+        f"✅ Целевая цена обновлена: {target}"
+        + (" (в валюте магазина)." if target_price is not None else ". Уведомления о цели отключены.")
+    )
 
 
 @router.message(Command("del"))
