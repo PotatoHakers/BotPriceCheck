@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import time
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -116,7 +117,9 @@ class SeleniumBrowser:
         except TimeoutException as exc:
             # Selenium may time out after the DOM became usable. Keep the page
             # only if the browser actually navigated to the requested URL.
-            if not self._driver.current_url.startswith(("https://", "http://")):
+            expected_host = urlparse(url).hostname
+            loaded_host = urlparse(self._driver.current_url).hostname
+            if not expected_host or loaded_host != expected_host:
                 raise MarketplaceAdapterError("The product page timed out to load.") from exc
             logger.warning("Page load timed out; inspecting the loaded document: %s", url)
         except WebDriverException as exc:
@@ -298,7 +301,7 @@ def parse_product_page(
         title=page_name.strip()[:500],
         price=price,
         currency=currency,
-        observed_at=observed_at,
+        observed_at=observed_at or datetime.now(timezone.utc),
     )
 
 
