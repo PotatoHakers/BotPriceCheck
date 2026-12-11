@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from botpricecheck.database import CheckJob, MarketplaceListing, PriceObservation, Subscription, User
+from botpricecheck.database import PriceObservation, Subscription, User
 from botpricecheck.marketplace_urls import ParsedListingUrl
 from botpricecheck.repositories import (
     CheckJobRepository,
