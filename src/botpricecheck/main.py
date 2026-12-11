@@ -92,10 +92,14 @@ async def main() -> None:
             task.cancel()
         if background_tasks:
             await asyncio.gather(*background_tasks, return_exceptions=True)
-        if browser is not None:
-            await browser.close()
-        await bot.session.close()
-        await engine.dispose()
+        try:
+            if browser is not None:
+                await browser.close()
+        finally:
+            try:
+                await bot.session.close()
+            finally:
+                await engine.dispose()
 
 
 if __name__ == "__main__":
