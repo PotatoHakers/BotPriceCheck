@@ -18,7 +18,6 @@ from selenium.webdriver.support.ui import WebDriverWait
 from botpricecheck.adapters import (
     AdapterRegistry,
     MarketplaceAccessDenied,
-    MarketplaceAdapter,
     MarketplaceAdapterError,
 )
 from botpricecheck.domain import ListingSnapshot, Marketplace
