@@ -4,7 +4,7 @@ import logging
 from aiogram import Bot, Dispatcher
 from sqlalchemy import text
 
-from botpricecheck.adapters import AdapterRegistry
+from botpricecheck.browser import SeleniumBrowser, build_browser_registry
 from botpricecheck.bot import router
 from botpricecheck.config import get_settings
 from botpricecheck.database import create_database_engine, create_session_factory
@@ -30,7 +30,7 @@ async def main() -> None:
     dispatcher["session_factory"] = session_factory
 
     background_tasks: list[asyncio.Task] = []
-    registry = AdapterRegistry()
+    browser: SeleniumBrowser | None = None
 
     try:
         async with engine.connect() as connection:
@@ -42,17 +42,30 @@ async def main() -> None:
                 name="telegram-notification-worker",
             )
         )
-        if registry.has_adapters:
+
+        try:
+            browser = SeleniumBrowser(
+                headless=settings.browser_headless,
+                page_load_timeout=settings.browser_page_load_timeout,
+                min_request_interval=settings.browser_min_request_interval,
+            )
+            await browser.start()
+            registry = build_browser_registry(browser)
             background_tasks.append(
                 asyncio.create_task(
                     run_worker(session_factory, registry),
                     name="marketplace-price-worker",
                 )
             )
-        else:
-            logger.warning(
-                "No marketplace providers are configured; price-check jobs remain queued."
+            logger.info("Chrome browser started; price monitoring is enabled.")
+        except Exception:
+            logger.exception(
+                "Chrome could not start. The Telegram bot will remain available, "
+                "but automatic price checks are paused."
             )
+            if browser is not None:
+                await browser.close()
+                browser = None
 
         logger.info("Database connected; starting Telegram polling.")
         await dispatcher.start_polling(bot)
@@ -61,6 +74,8 @@ async def main() -> None:
             task.cancel()
         if background_tasks:
             await asyncio.gather(*background_tasks, return_exceptions=True)
+        if browser is not None:
+            await browser.close()
         await bot.session.close()
         await engine.dispose()
 
