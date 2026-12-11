@@ -4,9 +4,12 @@ import logging
 from aiogram import Bot, Dispatcher
 from sqlalchemy import text
 
+from botpricecheck.adapters import AdapterRegistry
 from botpricecheck.bot import router
 from botpricecheck.config import get_settings
 from botpricecheck.database import create_database_engine, create_session_factory
+from botpricecheck.notifications import run_notification_worker
+from botpricecheck.worker import run_worker
 
 
 async def main() -> None:
@@ -26,12 +29,38 @@ async def main() -> None:
     dispatcher.include_router(router)
     dispatcher["session_factory"] = session_factory
 
+    background_tasks: list[asyncio.Task] = []
+    registry = AdapterRegistry()
+
     try:
         async with engine.connect() as connection:
             await connection.execute(text("SELECT 1"))
-        logger.info("Database connection established; starting Telegram polling.")
+
+        background_tasks.append(
+            asyncio.create_task(
+                run_notification_worker(bot, session_factory),
+                name="telegram-notification-worker",
+            )
+        )
+        if registry.has_adapters:
+            background_tasks.append(
+                asyncio.create_task(
+                    run_worker(session_factory, registry),
+                    name="marketplace-price-worker",
+                )
+            )
+        else:
+            logger.warning(
+                "No marketplace providers are configured; price-check jobs remain queued."
+            )
+
+        logger.info("Database connected; starting Telegram polling.")
         await dispatcher.start_polling(bot)
     finally:
+        for task in background_tasks:
+            task.cancel()
+        if background_tasks:
+            await asyncio.gather(*background_tasks, return_exceptions=True)
         await bot.session.close()
         await engine.dispose()
 
