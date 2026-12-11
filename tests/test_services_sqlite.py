@@ -42,9 +42,11 @@ async def test_watch_lifecycle_uses_local_sqlite(tmp_path) -> None:
             assert watches[0]["title"] == "My phone"
             assert watches[0]["target_price"] == Decimal("1200.00")
 
+        async with sessions() as session:
             queued = await request_price_check(session, telegram_id=987654321)
             assert queued == 1
 
+        async with sessions() as session:
             job = await session.scalar(select(CheckJob))
             assert job is not None
             assert job.status == "pending"
