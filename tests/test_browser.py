@@ -93,6 +93,59 @@ def test_parse_product_page_rejects_missing_price() -> None:
         )
 
 
+
+def test_parse_ozon_reads_visible_web_price_widget() -> None:
+    html = """
+    <html><head><title>Example phone</title></head>
+    <body>
+      <h1>Example phone</h1>
+      <div data-widget="webPrice">
+        <span>12 990 ₽</span><del>14 990 ₽</del>
+      </div>
+    </body></html>
+    """
+    snapshot = parse_product_page(
+        html,
+        marketplace=Marketplace.OZON,
+        url="https://www.ozon.ru/product/example-phone-123/",
+    )
+    assert snapshot.price == Decimal("12990")
+    assert snapshot.title == "Example phone"
+
+
+def test_ozon_visible_price_widget_takes_priority_over_metadata() -> None:
+    html = """
+    <html><head>
+      <meta property="product:price:amount" content="15990">
+      <meta property="product:price:currency" content="RUB">
+    </head><body>
+      <h1>Example phone</h1>
+      <div data-widget="webPrice">13 490 ₽</div>
+    </body></html>
+    """
+    snapshot = parse_product_page(
+        html,
+        marketplace=Marketplace.OZON,
+        url="https://www.ozon.ru/product/example-phone-123/",
+    )
+    assert snapshot.price == Decimal("13490")
+
+
+def test_parser_does_not_use_unrelated_prices_from_page_text() -> None:
+    html = """
+    <html><body>
+      <h1>Example phone</h1>
+      <p>Доставка: 500 ₽</p>
+      <p>Похожие товары: 9 990 ₽</p>
+    </body></html>
+    """
+    with pytest.raises(PriceNotFoundError):
+        parse_product_page(
+            html,
+            marketplace=Marketplace.OZON,
+            url="https://www.ozon.ru/product/example-phone-123/",
+        )
+
 def test_challenge_detection_ignores_hidden_script_references() -> None:
     from botpricecheck.browser import is_access_challenge
 
