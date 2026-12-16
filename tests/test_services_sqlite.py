@@ -50,6 +50,7 @@ async def test_watch_lifecycle_uses_local_sqlite(tmp_path) -> None:
             job = await session.scalar(select(CheckJob))
             assert job is not None
             assert job.status == "pending"
+            assert job.requested_by_telegram_id == 987654321
 
         async with sessions() as session:
             changed = await update_watch_target(
