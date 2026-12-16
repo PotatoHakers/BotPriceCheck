@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from botpricecheck.bot import _format_price, _parse_target_price
+from botpricecheck.bot import _format_price, _looks_like_ozon_url, _parse_target_price
 
 
 @pytest.mark.parametrize(
@@ -30,3 +30,17 @@ def test_format_price_uses_grouping() -> None:
 
 def test_format_price_handles_missing_observation() -> None:
     assert _format_price(None, "BYN") == "пока нет замеров"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("https://www.ozon.ru/product/1/", True),
+        ("ozon.ru/t/abc123", True),
+        ("https://shop.ozon.kz/product/1", True),
+        ("https://wildberries.ru/catalog/1", False),
+        ("https://example.com/product/1", False),
+    ],
+)
+def test_detect_direct_ozon_link(raw: str, expected: bool) -> None:
+    assert _looks_like_ozon_url(raw) is expected
