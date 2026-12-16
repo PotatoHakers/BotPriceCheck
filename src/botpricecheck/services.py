@@ -157,7 +157,9 @@ async def request_price_check(
         listing_ids = list((await session.scalars(statement)).all())
         jobs = CheckJobRepository(session)
         for listing_id in listing_ids:
-            await jobs.enqueue_listing(listing_id)
+            await jobs.enqueue_listing(
+                listing_id, requested_by_telegram_id=telegram_id
+            )
         return len(listing_ids)
 
 
