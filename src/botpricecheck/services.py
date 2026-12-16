@@ -88,7 +88,10 @@ async def add_watch(
             await session.flush()
 
         if created:
-            await jobs.enqueue_listing(listing.id)
+            await jobs.enqueue_listing(
+                listing.id,
+                requested_by_telegram_id=telegram_id,
+            )
 
         return WatchResult(
             subscription_id=subscription.id,
