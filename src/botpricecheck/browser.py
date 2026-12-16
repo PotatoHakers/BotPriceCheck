@@ -280,6 +280,7 @@ def parse_product_page(
     marketplace: Marketplace,
     url: str,
     observed_at=None,
+    default_currency: str | None = None,
 ) -> ListingSnapshot:
     """Extract a price from structured product metadata, not arbitrary page text."""
     soup = BeautifulSoup(html, "html.parser")
@@ -332,6 +333,7 @@ def parse_product_page(
     currency = (
         (structured_currency or "").upper()
         or currency
+        or default_currency
         or CURRENCY_BY_MARKETPLACE[marketplace]
     )
 
@@ -381,6 +383,7 @@ class BrowserMarketplaceAdapter:
                 page.html,
                 marketplace=self._marketplace,
                 url=url,
+                default_currency=parsed.currency,
             )
         except PriceNotFoundError as exc:
             raise MarketplaceAdapterError(
@@ -390,6 +393,5 @@ class BrowserMarketplaceAdapter:
 
 def build_browser_registry(browser: SeleniumBrowser) -> AdapterRegistry:
     registry = AdapterRegistry()
-    for marketplace in Marketplace:
-        registry.register(BrowserMarketplaceAdapter(marketplace, browser))
+    registry.register(BrowserMarketplaceAdapter(Marketplace.OZON, browser))
     return registry
