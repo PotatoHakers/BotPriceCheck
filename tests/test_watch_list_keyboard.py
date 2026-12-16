@@ -41,9 +41,9 @@ def test_detail_keyboard_contains_three_product_actions_and_back() -> None:
     ]
 
     assert callbacks == [
-        "watch:check:12",
-        "watch:delete:12",
-        "watch:edit:12",
+        "watch:check:12:2",
+        "watch:delete:12:2",
+        "watch:edit:12:2",
         "menu:manage:page:2",
     ]
 
