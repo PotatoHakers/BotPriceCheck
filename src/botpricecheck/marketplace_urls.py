@@ -21,7 +21,7 @@ _OZON_HOSTS: tuple[tuple[str, str], ...] = (
 
 def parse_listing_url(raw_url: str) -> ParsedListingUrl:
     """Accept Ozon product URLs and normalize common shared-link formats."""
-    candidate = raw_url.strip().strip("<>\\"'()[]{}.,;")
+    candidate = raw_url.strip().strip("<>()[]{}.,;")
     if not candidate:
         raise ValueError("Ссылка пустая.")
 
