@@ -124,7 +124,7 @@ async def _render_watch_manage_page(
 
     if not cards:
         return (
-            "📭 <b>Список пока пуст.</b>\\nДобавь первый товар через меню ниже.",
+            "📭 <b>Список пока пуст.</b>\nДобавь первый товар через меню ниже.",
             main_menu_keyboard(),
         )
 
@@ -133,7 +133,7 @@ async def _render_watch_manage_page(
     start = page * WATCH_PAGE_SIZE
     visible_cards = cards[start : start + WATCH_PAGE_SIZE]
     text = (
-        f"⚙️ <b>Выбери товар для управления · {len(cards)}</b>\\n"
+        f"⚙️ <b>Выбери товар для управления · {len(cards)}</b>\n"
         f"<i>Страница {page + 1} из {page_count}</i>"
     )
     keyboard = watch_manage_keyboard(
