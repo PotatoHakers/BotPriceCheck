@@ -245,6 +245,13 @@ async def process_job(
                 job.status = "pending"
                 delay = BASE_RETRY_SECONDS * (2 ** (job.attempts - 1))
                 job.scheduled_at = datetime.now(timezone.utc) + timedelta(seconds=delay)
+                if job.requested_by_telegram_id is not None:
+                    manual_result = (
+                        job.requested_by_telegram_id,
+                        "⚠️ Ozon не отдал надёжную цену при первой попытке. "
+                        f"Причина: {str(exc)[:300]}. Автоматически повторю примерно через {delay} сек.",
+                    )
+                    job.requested_by_telegram_id = None
         if manual_result is not None:
             await _notify_manual_check(bot, manual_result[0], manual_result[1])
 
