@@ -79,11 +79,6 @@ def watch_list_keyboard(*, page: int, page_count: int) -> InlineKeyboardMarkup:
                 text="⬅️ Назад", callback_data=f"menu:list:page:{page - 1}"
             )
         )
-    navigation.append(
-        InlineKeyboardButton(
-            text="🔄 Обновить", callback_data=f"menu:list:page:{page}"
-        )
-    )
     if page + 1 < page_count:
         navigation.append(
             InlineKeyboardButton(
