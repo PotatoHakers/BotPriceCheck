@@ -27,7 +27,7 @@ async def test_watch_lifecycle_uses_local_sqlite(tmp_path) -> None:
                 telegram_id=987654321,
                 username="tester",
                 parsed_url=parse_listing_url(
-                    "https://catalog.onliner.by/smartphone/example"
+                    "https://www.ozon.ru/product/example-123/"
                 ),
                 target_price=Decimal("1200.00"),
                 display_name="My phone",
@@ -78,7 +78,7 @@ async def test_watch_lifecycle_uses_local_sqlite(tmp_path) -> None:
                 telegram_id=987654321,
                 username="tester",
                 parsed_url=parse_listing_url(
-                    "https://catalog.onliner.by/smartphone/example"
+                    "https://www.ozon.ru/product/example-123/"
                 ),
                 target_price=Decimal("950.00"),
                 display_name="My phone again",
