@@ -39,17 +39,20 @@ def watch_detail_keyboard(subscription_id: int, *, page: int) -> InlineKeyboardM
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="🔄 Проверить цену", callback_data=f"watch:check:{subscription_id}"
+                    text="🔄 Проверить цену",
+                    callback_data=f"watch:check:{subscription_id}:{page}",
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text="🗑 Удалить", callback_data=f"watch:delete:{subscription_id}"
+                    text="🗑 Удалить",
+                    callback_data=f"watch:delete:{subscription_id}:{page}",
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text="🎯 Изменить цель", callback_data=f"watch:edit:{subscription_id}"
+                    text="🎯 Изменить цель",
+                    callback_data=f"watch:edit:{subscription_id}:{page}",
                 )
             ],
             [
