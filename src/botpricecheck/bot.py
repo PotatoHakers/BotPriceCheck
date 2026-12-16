@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from botpricecheck.keyboards import (
     main_menu_keyboard,
     watch_actions_keyboard,
+    watch_detail_keyboard,
     watch_list_keyboard,
 )
 from botpricecheck.marketplace_urls import parse_listing_url
@@ -250,7 +251,7 @@ async def menu_check(
 ) -> None:
     if not price_worker_enabled:
         await callback.answer(
-            "Проверка недоступна: Chrome не запустился. Проверь окно запуска бота.",
+            "Проверка недоступна: Chrome не запустился.",
             show_alert=True,
         )
         return
@@ -258,14 +259,21 @@ async def menu_check(
         await callback.answer()
         return
     async with session_factory() as session:
-        count = await request_price_check(session, telegram_id=callback.from_user.id)
-    await callback.answer("Проверка поставлена в очередь." if count else "Список пуст.")
-    if isinstance(callback.message, Message):
-        await callback.message.answer(
-            f"🔄 Поставил в очередь проверку для {count} товаров."
-            if count
-            else "Сначала добавь товар в список."
+        result = await request_price_check(session, telegram_id=callback.from_user.id)
+    if result.queued:
+        text = f"🔄 Запустил проверку для {result.queued} товаров."
+        if result.deferred:
+            text += f" Ещё {result.deferred} на паузе из-за ограничения Ozon."
+        await callback.answer("Проверка запущена.")
+        if isinstance(callback.message, Message):
+            await callback.message.answer(text)
+    elif result.deferred:
+        await callback.answer(
+            "Ozon временно ограничил доступ. Проверка отложена до окончания паузы.",
+            show_alert=True,
         )
+    else:
+        await callback.answer("Список пуст.")
 
 
 @router.callback_query(F.data == "menu:help")
@@ -286,6 +294,25 @@ async def watch_action(
         await callback.answer()
         return
     parts = (callback.data or "").split(":")
+
+    if len(parts) == 4 and parts[1] == "open" and parts[2].isdigit() and parts[3].isdigit():
+        subscription_id = int(parts[2])
+        page = int(parts[3])
+        async with session_factory() as session:
+            cards = await _build_watch_cards(session, callback.from_user.id)
+        card = next((text for text, item_id in cards if item_id == subscription_id), None)
+        if card is None:
+            await callback.answer("Товар не найден.", show_alert=True)
+            return
+        await callback.message.edit_text(
+            f"{card}\n\n<b>Управление товаром</b>",
+            parse_mode="HTML",
+            reply_markup=watch_detail_keyboard(subscription_id, page=page),
+            disable_web_page_preview=True,
+        )
+        await callback.answer()
+        return
+
     if len(parts) != 3 or not parts[2].isdigit():
         await callback.answer("Некорректное действие.", show_alert=True)
         return
@@ -299,19 +326,23 @@ async def watch_action(
             )
             return
         async with session_factory() as session:
-            count = await request_price_check(
+            result = await request_price_check(
                 session,
                 telegram_id=callback.from_user.id,
                 subscription_id=subscription_id,
             )
-        await callback.answer(
-            "Проверка запущена." if count else "Товар не найден."
-        )
-        if count:
+        if result.queued:
+            await callback.answer("Проверка запущена.")
             await callback.message.answer(
-                "🔄 Проверяю товар в браузере. Отправлю отдельное сообщение с ценой "
-                "или причиной, если Ozon не даст открыть страницу."
+                f"🔄 Запустил проверку для {result.queued} товаров."
             )
+        elif result.deferred:
+            await callback.answer(
+                "Ozon временно ограничил доступ. Повтор будет после паузы.",
+                show_alert=True,
+            )
+        else:
+            await callback.answer("Товар не найден.", show_alert=True)
         return
 
     if action == "edit":
@@ -469,11 +500,16 @@ async def command_check(
     if message.from_user is None:
         return
     async with session_factory() as session:
-        count = await request_price_check(session, telegram_id=message.from_user.id)
-    if count:
+        result = await request_price_check(session, telegram_id=message.from_user.id)
+    if result.queued:
+        text = f"🔄 Запустил проверку для {result.queued} товаров."
+        if result.deferred:
+            text += f" Ещё {result.deferred} на паузе из-за ограничения Ozon."
+        await message.answer(text)
+    elif result.deferred:
         await message.answer(
-            f"🔄 Запустил проверку для {count} товаров. "
-            "Когда закончу, пришлю найденные цены или причину ошибки отдельным сообщением."
+            "⏸ Ozon временно ограничил доступ к странице. "
+            "Проверка отложена, автоматический повтор будет после паузы."
         )
     else:
         await message.answer("📭 Список пуст. Сначала добавь товар командой /add.")
