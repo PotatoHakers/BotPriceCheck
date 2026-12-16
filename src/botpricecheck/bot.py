@@ -15,6 +15,7 @@ from botpricecheck.keyboards import (
     watch_actions_keyboard,
     watch_detail_keyboard,
     watch_list_keyboard,
+    watch_manage_keyboard,
 )
 from botpricecheck.marketplace_urls import parse_listing_url
 from botpricecheck.services import (
@@ -109,12 +110,38 @@ async def _render_watch_page(
         f"<i>Страница {page + 1} из {page_count}</i>\n\n"
     )
     body = "\n\n".join(text for text, _ in visible_cards)
-    keyboard = watch_list_keyboard(
+    keyboard = watch_list_keyboard(page=page, page_count=page_count)
+    return header + body, keyboard, len(cards)
+
+
+async def _render_watch_manage_page(
+    session_factory: async_sessionmaker[AsyncSession],
+    telegram_id: int,
+    page: int = 0,
+):
+    async with session_factory() as session:
+        cards = await _build_watch_cards(session, telegram_id)
+
+    if not cards:
+        return (
+            "📭 <b>Список пока пуст.</b>\\nДобавь первый товар через меню ниже.",
+            main_menu_keyboard(),
+        )
+
+    page_count = (len(cards) + WATCH_PAGE_SIZE - 1) // WATCH_PAGE_SIZE
+    page = max(0, min(page, page_count - 1))
+    start = page * WATCH_PAGE_SIZE
+    visible_cards = cards[start : start + WATCH_PAGE_SIZE]
+    text = (
+        f"⚙️ <b>Выбери товар для управления · {len(cards)}</b>\\n"
+        f"<i>Страница {page + 1} из {page_count}</i>"
+    )
+    keyboard = watch_manage_keyboard(
         [subscription_id for _, subscription_id in visible_cards],
         page=page,
         page_count=page_count,
     )
-    return header + body, keyboard, len(cards)
+    return text, keyboard
 
 
 async def _send_watches(
@@ -243,6 +270,33 @@ async def menu_list_page(
     await callback.answer()
 
 
+@router.callback_query(F.data.startswith("menu:manage:page:"))
+async def menu_manage_page(
+    callback: CallbackQuery,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    if callback.from_user is None or not isinstance(callback.message, Message):
+        await callback.answer()
+        return
+    try:
+        page = int((callback.data or "").rsplit(":", 1)[1])
+        if page < 0:
+            raise ValueError
+    except ValueError:
+        await callback.answer("Некорректная страница.", show_alert=True)
+        return
+    text, keyboard = await _render_watch_manage_page(
+        session_factory, callback.from_user.id, page
+    )
+    await callback.message.edit_text(
+        text,
+        parse_mode="HTML",
+        reply_markup=keyboard,
+        disable_web_page_preview=True,
+    )
+    await callback.answer()
+
+
 @router.callback_query(F.data == "menu:check")
 async def menu_check(
     callback: CallbackQuery,
@@ -313,10 +367,15 @@ async def watch_action(
         await callback.answer()
         return
 
-    if len(parts) != 3 or not parts[2].isdigit():
+    if (
+        len(parts) not in {3, 4}
+        or not parts[2].isdigit()
+        or (len(parts) == 4 and not parts[3].isdigit())
+    ):
         await callback.answer("Некорректное действие.", show_alert=True)
         return
     action, subscription_id = parts[1], int(parts[2])
+    page = int(parts[3]) if len(parts) == 4 else 0
 
     if action == "check":
         if not price_worker_enabled:
@@ -376,8 +435,8 @@ async def watch_action(
         if not deleted:
             await callback.answer("Товар не найден.")
             return
-        text, keyboard, _ = await _render_watch_page(
-            session_factory, callback.from_user.id
+        text, keyboard = await _render_watch_manage_page(
+            session_factory, callback.from_user.id, page
         )
         await callback.message.edit_text(
             text,
