@@ -5,10 +5,10 @@ from botpricecheck.domain import ListingSnapshot, Marketplace
 
 
 class FakeAdapter:
-    marketplace = Marketplace.ONLINER
+    marketplace = Marketplace.OZON
 
     def can_handle(self, url: str) -> bool:
-        return "onliner.by" in url
+        return "ozon.ru" in url
 
     async def fetch_listing(self, url: str) -> ListingSnapshot:
         raise NotImplementedError
@@ -18,7 +18,7 @@ def test_registry_resolves_url() -> None:
     registry = AdapterRegistry()
     adapter = FakeAdapter()
     registry.register(adapter)
-    assert registry.for_url("https://catalog.onliner.by/example") is adapter
+    assert registry.for_url("https://www.ozon.ru/product/example-123/") is adapter
 
 
 def test_registry_rejects_duplicate_marketplace() -> None:
