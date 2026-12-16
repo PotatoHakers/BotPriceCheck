@@ -164,7 +164,9 @@ class CheckJobRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def enqueue_listing(self, listing_id: int) -> CheckJob:
+    async def enqueue_listing(
+        self, listing_id: int, *, requested_by_telegram_id: int | None = None
+    ) -> CheckJob:
         existing = await self.session.scalar(
             select(CheckJob).where(
                 CheckJob.listing_id == listing_id,
@@ -172,6 +174,8 @@ class CheckJobRepository:
             )
         )
         if existing is not None:
+            if requested_by_telegram_id is not None:
+                existing.requested_by_telegram_id = requested_by_telegram_id
             if (
                 existing.status == "pending"
                 and not (existing.last_error or "").startswith("ACCESS_RESTRICTED:")
@@ -182,7 +186,11 @@ class CheckJobRepository:
                 await self.session.flush()
             return existing
 
-        job = CheckJob(listing_id=listing_id, status="pending")
+        job = CheckJob(
+            listing_id=listing_id,
+            status="pending",
+            requested_by_telegram_id=requested_by_telegram_id,
+        )
         self.session.add(job)
         await self.session.flush()
         return job
