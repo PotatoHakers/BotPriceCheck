@@ -12,43 +12,48 @@ class ParsedListingUrl:
     title_hint: str
 
 
-_HOSTS: tuple[tuple[str, Marketplace, str], ...] = (
-    ("ozon.ru", Marketplace.OZON, "RUB"),
-    ("wildberries.ru", Marketplace.WILDBERRIES, "RUB"),
-    ("wb.ru", Marketplace.WILDBERRIES, "RUB"),
-    ("onliner.by", Marketplace.ONLINER, "BYN"),
+_OZON_HOSTS: tuple[tuple[str, str], ...] = (
+    ("ozon.ru", "RUB"),
+    ("ozon.kz", "KZT"),
+    ("ozon.by", "BYN"),
 )
 
 
 def parse_listing_url(raw_url: str) -> ParsedListingUrl:
-    """Validate a supported marketplace URL without making a network request."""
-    candidate = raw_url.strip()
+    """Accept Ozon product URLs and normalize common shared-link formats."""
+    candidate = raw_url.strip().strip("<>\\"'()[]{}.,;")
     if not candidate:
         raise ValueError("Ссылка пустая.")
 
+    # Ozon links copied from the app are sometimes sent without a scheme.
+    if "://" not in candidate:
+        candidate = f"https://{candidate}"
+
     parsed = urlparse(candidate)
-    if parsed.scheme.lower() != "https" or not parsed.hostname:
-        raise ValueError("Нужна полная HTTPS-ссылка на товар.")
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Нужна ссылка на товар Ozon.")
 
     host = parsed.hostname.lower().rstrip(".")
-    match = next(
+    currency = next(
         (
-            (marketplace, currency)
-            for domain, marketplace, currency in _HOSTS
+            currency
+            for domain, currency in _OZON_HOSTS
             if host == domain or host.endswith(f".{domain}")
         ),
         None,
     )
-    if match is None:
-        raise ValueError("Пока поддерживаются только Ozon, Wildberries и каталог Onliner.")
+    if currency is None:
+        raise ValueError(
+            "Сейчас принимаю только ссылки Ozon: ozon.ru, ozon.kz или ozon.by."
+        )
 
     if parsed.username or parsed.password or parsed.port:
         raise ValueError("Ссылка содержит недопустимые параметры адреса.")
     if not parsed.path or parsed.path == "/":
         raise ValueError("Добавь ссылку именно на карточку товара, а не на главную страницу.")
 
-    marketplace, currency = match
-    canonical_url = parsed._replace(fragment="").geturl()
+    # Normalize HTTP and scheme-less copies to HTTPS before saving.
+    canonical_url = parsed._replace(scheme="https", fragment="").geturl()
     segments = [part for part in parsed.path.split("/") if part]
     title_hint = unquote(segments[-1]).replace("-", " ").replace("_", " ")
     if title_hint.lower().endswith(".html"):
@@ -56,7 +61,7 @@ def parse_listing_url(raw_url: str) -> ParsedListingUrl:
     title_hint = title_hint.strip()[:500] or host
 
     return ParsedListingUrl(
-        marketplace=marketplace,
+        marketplace=Marketplace.OZON,
         canonical_url=canonical_url,
         currency=currency,
         title_hint=title_hint,
