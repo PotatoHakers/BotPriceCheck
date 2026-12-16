@@ -54,8 +54,8 @@ def test_parse_product_page_reads_json_ld_offers() -> None:
     """
     snapshot = parse_product_page(
         html,
-        marketplace=Marketplace.ONLINER,
-        url="https://catalog.onliner.by/headphones/example",
+        marketplace=Marketplace.OZON,
+        url="https://www.ozon.by/product/example-headphones/",
     )
     assert snapshot.price == Decimal("89.90")
     assert snapshot.currency == "BYN"
@@ -88,8 +88,8 @@ def test_parse_product_page_rejects_missing_price() -> None:
     with pytest.raises(PriceNotFoundError):
         parse_product_page(
             "<html><body><h1>Product without price</h1></body></html>",
-            marketplace=Marketplace.WILDBERRIES,
-            url="https://www.wildberries.ru/catalog/123/detail.aspx",
+            marketplace=Marketplace.OZON,
+            url="https://www.ozon.ru/product/example-123/",
         )
 
 
