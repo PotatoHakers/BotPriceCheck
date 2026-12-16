@@ -384,7 +384,7 @@ def parse_product_page(
     )
     if price is None or price <= 0:
         raise PriceNotFoundError(
-            "No reliable price was found in the product metadata on this page."
+            "No reliable price was found in Ozon's displayed price widget or product metadata."
         )
 
     page_name = (
