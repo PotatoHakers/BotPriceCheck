@@ -33,6 +33,12 @@ class PriceTrend:
     maximum: Decimal | None
 
 
+@dataclass(frozen=True, slots=True)
+class PriceCheckRequest:
+    queued: int
+    deferred: int
+
+
 async def add_watch(
     session: AsyncSession,
     *,
@@ -140,7 +146,7 @@ async def request_price_check(
     *,
     telegram_id: int,
     subscription_id: int | None = None,
-) -> int:
+) -> PriceCheckRequest:
     """Queue a check for all active watches or one owned subscription."""
     async with session.begin():
         statement = (
@@ -154,13 +160,19 @@ async def request_price_check(
         if subscription_id is not None:
             statement = statement.where(Subscription.id == subscription_id)
 
-        listing_ids = list((await session.scalars(statement)).all())
+        listing_ids = list(dict.fromkeys((await session.scalars(statement)).all()))
         jobs = CheckJobRepository(session)
+        queued = 0
+        deferred = 0
         for listing_id in listing_ids:
-            await jobs.enqueue_listing(
+            _, is_deferred = await jobs.enqueue_listing(
                 listing_id, requested_by_telegram_id=telegram_id
             )
-        return len(listing_ids)
+            if is_deferred:
+                deferred += 1
+            else:
+                queued += 1
+        return PriceCheckRequest(queued=queued, deferred=deferred)
 
 
 
