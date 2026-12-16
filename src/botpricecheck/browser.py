@@ -141,22 +141,13 @@ class SeleniumBrowser:
             raise MarketplaceAdapterError(f"Chrome could not load the product page: {exc}") from exc
 
         try:
-            WebDriverWait(self._driver, min(8, self.page_load_timeout)).until(
-                lambda driver: any(
-                    driver.find_elements(By.CSS_SELECTOR, selector)
-                    for selector in (
-                        'meta[property="product:price:amount"]',
-                        'meta[property="og:price:amount"]',
-                        'meta[itemprop="price"]',
-                        '[itemprop="price"]',
-                        'script[type="application/ld+json"]',
-                    )
-                )
+            WebDriverWait(self._driver, min(12, self.page_load_timeout)).until(
+                _driver_has_product_price
             )
         except TimeoutException:
-            # Some pages expose their price only in custom data after page load.
-            # The parser will return a controlled "price not found" result.
-            pass
+            # Keep the final DOM for structured-data fallback and a clear parser
+            # error. A random JSON-LD script alone is not proof the price loaded.
+            logger.warning("No product-price element appeared before timeout: %s", url)
 
         return BrowserPage(
             url=self._driver.current_url,
@@ -211,7 +202,13 @@ def is_access_challenge(title: str, html: str) -> bool:
 
 
 def _decimal_from_text(raw_value: str) -> Decimal | None:
-    value = raw_value.replace("\u00a0", "").replace(" ", "").strip()
+    value = (
+        raw_value.replace("\u00a0", " ")
+        .replace("\u202f", " ")
+        .replace("\u2009", " ")
+        .replace(" ", "")
+        .strip()
+    )
     value = re.sub(r"[^0-9,.-]", "", value)
     if not value or value in {".", ",", "-"}:
         return None
@@ -231,6 +228,55 @@ def _decimal_from_text(raw_value: str) -> Decimal | None:
     except InvalidOperation:
         return None
     return amount if amount.is_finite() and amount >= 0 else None
+
+
+
+DISPLAY_PRICE_RE = re.compile(
+    r"(?<!\\d)(\\d[\\d\\s\\u00a0\\u202f\\u2009]*(?:[.,]\\d{1,2})?)"
+    r"\\s*(?:₽|руб(?:\\.|лей|ля|ль)?|RUB|₸|KZT|тг|BYN|Br)"
+    r"(?![A-Za-zА-Яа-я])",
+    re.IGNORECASE,
+)
+
+
+def _display_price_from_text(raw_value: str) -> Decimal | None:
+    """Read the first amount that is explicitly presented as a product price."""
+    match = DISPLAY_PRICE_RE.search(raw_value)
+    if match is None:
+        return None
+    return _decimal_from_text(match.group(1))
+
+
+def _driver_has_product_price(driver) -> bool:
+    """Wait for a real price value, not merely for an arbitrary JSON-LD script."""
+    for selector in (
+        '[data-widget="webPrice"]',
+        '[data-widget="price"]',
+        'meta[property="product:price:amount"]',
+        'meta[property="og:price:amount"]',
+        'meta[itemprop="price"]',
+        '[itemprop="price"]',
+    ):
+        for element in driver.find_elements(By.CSS_SELECTOR, selector):
+            if selector.startswith("[data-widget"):
+                raw_value = (
+                    element.get_attribute("innerText")
+                    or element.text
+                    or element.get_attribute("content")
+                    or ""
+                )
+                value = _display_price_from_text(raw_value)
+            else:
+                raw_value = (
+                    element.get_attribute("content")
+                    or element.get_attribute("value")
+                    or element.text
+                    or ""
+                )
+                value = _decimal_from_text(raw_value)
+            if value is not None and value > 0:
+                return True
+    return False
 
 
 def _json_values(value: Any):
@@ -274,6 +320,22 @@ def _structured_product(soup: BeautifulSoup) -> tuple[str | None, str | None, st
     return None, None, None
 
 
+
+def _visible_ozon_price(soup: BeautifulSoup) -> Decimal | None:
+    """Extract the primary displayed price from Ozon's product-price widget."""
+    for selector in ('[data-widget="webPrice"]', '[data-widget="price"]'):
+        for element in soup.select(selector):
+            raw_value = (
+                element.get("content")
+                or element.get("value")
+                or element.get_text(" ", strip=True)
+            )
+            price = _display_price_from_text(str(raw_value))
+            if price is not None and price > 0:
+                return price
+    return None
+
+
 def parse_product_page(
     html: str,
     *,
@@ -286,6 +348,11 @@ def parse_product_page(
     soup = BeautifulSoup(html, "html.parser")
     name, structured_price, structured_currency = _structured_product(soup)
 
+    # Prefer the main price shown to the customer. Ozon loads this widget
+    # dynamically; JSON-LD and Open Graph are retained as fallbacks.
+    visible_price = (
+        _visible_ozon_price(soup) if marketplace is Marketplace.OZON else None
+    )
     price_value = structured_price
     if price_value is None:
         for selector in (
@@ -308,7 +375,13 @@ def parse_product_page(
                 or element.get_text(" ", strip=True)
             )
 
-    price = _decimal_from_text(str(price_value)) if price_value is not None else None
+    price = (
+        visible_price
+        if visible_price is not None
+        else _decimal_from_text(str(price_value))
+        if price_value is not None
+        else None
+    )
     if price is None or price <= 0:
         raise PriceNotFoundError(
             "No reliable price was found in the product metadata on this page."
