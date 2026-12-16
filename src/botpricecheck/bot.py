@@ -291,8 +291,13 @@ async def watch_action(
                 subscription_id=subscription_id,
             )
         await callback.answer(
-            "Проверка добавлена в очередь." if count else "Товар не найден."
+            "Проверка запущена." if count else "Товар не найден."
         )
+        if count:
+            await callback.message.answer(
+                "🔄 Проверяю товар в браузере. Отправлю отдельное сообщение с ценой "
+                "или причиной, если Ozon не даст открыть страницу."
+            )
         return
 
     if action == "edit":
@@ -445,7 +450,10 @@ async def command_check(
     async with session_factory() as session:
         count = await request_price_check(session, telegram_id=message.from_user.id)
     if count:
-        await message.answer(f"🔄 Поставил в очередь проверку для {count} товаров.")
+        await message.answer(
+            f"🔄 Запустил проверку для {count} товаров. "
+            "Когда закончу, пришлю найденные цены или причину ошибки отдельным сообщением."
+        )
     else:
         await message.answer("📭 Список пуст. Сначала добавь товар командой /add.")
 
