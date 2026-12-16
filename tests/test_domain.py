@@ -8,11 +8,11 @@ from botpricecheck.domain import ListingSnapshot, Marketplace
 
 def make_snapshot(**overrides) -> ListingSnapshot:
     values = {
-        "marketplace": Marketplace.ONLINER,
-        "url": "https://catalog.onliner.by/example",
+        "marketplace": Marketplace.OZON,
+        "url": "https://www.ozon.ru/product/example-123/",
         "title": "Example product",
         "price": Decimal("12.50"),
-        "currency": "BYN",
+        "currency": "RUB",
         "observed_at": datetime.now(timezone.utc),
     }
     values.update(overrides)
@@ -22,7 +22,7 @@ def make_snapshot(**overrides) -> ListingSnapshot:
 def test_valid_snapshot() -> None:
     result = make_snapshot()
     assert result.price == Decimal("12.50")
-    assert result.marketplace is Marketplace.ONLINER
+    assert result.marketplace is Marketplace.OZON
 
 
 @pytest.mark.parametrize(
