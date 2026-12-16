@@ -565,7 +565,7 @@ async def command_delete(
 def _looks_like_ozon_url(text: str) -> bool:
     candidate = text.strip().strip("<>")
     return re.match(
-        r"(?i)^(?:https?://)?(?:[a-z0-9-]+\\.)*ozon\\.(?:ru|kz|by)(?:/|$)",
+        r"(?i)^(?:https?://)?(?:[a-z0-9-]+\.)*ozon\.(?:ru|kz|by)(?:/|$)",
         candidate,
     ) is not None
 
