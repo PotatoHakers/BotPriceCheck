@@ -166,7 +166,7 @@ class CheckJobRepository:
 
     async def enqueue_listing(
         self, listing_id: int, *, requested_by_telegram_id: int | None = None
-    ) -> CheckJob:
+    ) -> tuple[CheckJob, bool]:
         existing = await self.session.scalar(
             select(CheckJob).where(
                 CheckJob.listing_id == listing_id,
@@ -174,17 +174,23 @@ class CheckJobRepository:
             )
         )
         if existing is not None:
+            now = datetime.now(timezone.utc)
+            access_restricted = (existing.last_error or "").startswith("ACCESS_RESTRICTED:")
+            if existing.status == "pending" and access_restricted:
+                scheduled_at = existing.scheduled_at
+                if scheduled_at.tzinfo is None:
+                    scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
+                if scheduled_at > now:
+                    return existing, True
+                existing.last_error = None
+                existing.attempts = 0
+
             if requested_by_telegram_id is not None:
                 existing.requested_by_telegram_id = requested_by_telegram_id
-            if (
-                existing.status == "pending"
-                and not (existing.last_error or "").startswith("ACCESS_RESTRICTED:")
-            ):
-                # SQLite stores timezone-aware timestamps as naive values;
-                # assign the current UTC time directly instead of comparing them.
-                existing.scheduled_at = datetime.now(timezone.utc)
+            if existing.status == "pending":
+                existing.scheduled_at = now
                 await self.session.flush()
-            return existing
+            return existing, False
 
         job = CheckJob(
             listing_id=listing_id,
@@ -193,4 +199,4 @@ class CheckJobRepository:
         )
         self.session.add(job)
         await self.session.flush()
-        return job
+        return job, False
