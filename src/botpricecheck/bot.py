@@ -1,5 +1,6 @@
 import html
 import logging
+import re
 from decimal import Decimal, InvalidOperation
 
 from aiogram import F, Router
@@ -168,8 +169,8 @@ async def send_daily_summary(
 async def command_start(message: Message) -> None:
     await message.answer(
         "👋 <b>BotPriceCheck запущен</b>\n\n"
-        "Добавляй товары из Ozon, Wildberries и Onliner, задавай желаемую цену "
-        "и получай уведомления, когда она будет достигнута.\n\n"
+        "Добавляй товары с Ozon, задавай желаемую цену и получай уведомления, "
+        "когда она будет достигнута. Просто отправь ссылку на товар отдельным сообщением."\n\n"
         "Выбери действие в меню ниже.",
         parse_mode="HTML",
         reply_markup=main_menu_keyboard(),
@@ -180,7 +181,7 @@ async def command_start(message: Message) -> None:
 async def command_help(message: Message) -> None:
     await message.answer(
         "<b>Команды BotPriceCheck</b>\n\n"
-        "/add URL [ЦЕНА] [НАЗВАНИЕ] — добавить товар\n"
+        "Отправь ссылку на товар Ozon отдельным сообщением или используй /add URL [ЦЕНА] [НАЗВАНИЕ].\n"
         "/list — товары и динамика цен\n"
         "/check — проверить все товары сейчас\n"
         "/edit ID ЦЕНА — изменить целевую цену\n"
@@ -197,9 +198,9 @@ async def menu_add(callback: CallbackQuery) -> None:
     await callback.answer()
     if isinstance(callback.message, Message):
         await callback.message.answer(
-            "Отправь команду:\n<code>/add HTTPS-ссылка [целевая_цена] [название]</code>\n\n"
-            "Например: <code>/add https://www.ozon.ru/product/example-123/ 15000 Телевизор</code>\n"
-            "Без целевой цены можно отправить только ссылку.",
+            "Просто отправь сюда ссылку на товар Ozon отдельным сообщением — без команды /add.\n\n"
+            "Или используй: <code>/add HTTPS-ссылка [целевая_цена] [название]</code>\n"
+            "Например: <code>/add https://www.ozon.ru/product/example-123/ 15000 Телевизор</code>",
             parse_mode="HTML",
         )
 
@@ -340,32 +341,19 @@ async def watch_action(
     await callback.answer("Неизвестное действие.", show_alert=True)
 
 
-@router.message(Command("add"))
-async def command_add(
+async def _add_watch_from_url(
     message: Message,
     session_factory: async_sessionmaker[AsyncSession],
+    *,
+    raw_url: str,
+    target_price: Decimal | None = None,
+    custom_title: str | None = None,
 ) -> None:
-    if message.from_user is None or not message.text:
+    if message.from_user is None:
         return
-
-    parts = message.text.split(maxsplit=3)
-    if len(parts) < 2:
-        await message.answer("Формат: /add HTTPS-ссылка [целевая_цена] [название]")
-        return
-
     try:
-        parsed_url = parse_listing_url(parts[1])
-        target_price: Decimal | None = None
-        custom_title: str | None = None
-        if len(parts) == 3:
-            try:
-                target_price = _parse_target_price(parts[2])
-            except ValueError:
-                custom_title = parts[2]
-        elif len(parts) == 4:
-            target_price = _parse_target_price(parts[2])
-            custom_title = parts[3]
-    except (ValueError, InvalidOperation) as exc:
+        parsed_url = parse_listing_url(raw_url)
+    except ValueError as exc:
         await message.answer(f"Не удалось добавить товар: {html.escape(str(exc))}")
         return
 
@@ -380,11 +368,16 @@ async def command_add(
         )
 
     if result.created:
+        target = (
+            _format_price(target_price, result.currency)
+            if target_price is not None
+            else "не задана"
+        )
         await message.answer(
             "✅ <b>Товар добавлен</b>\n"
             f"📦 {html.escape(result.title)}\n"
-            f"🏪 {html.escape(result.marketplace)}\n"
-            f"🎯 Цель: {html.escape(_format_price(target_price, result.currency))}\n\n"
+            "🏪 Ozon\n"
+            f"🎯 Цель: {html.escape(target)}\n\n"
             "Первая проверка поставлена в очередь.",
             parse_mode="HTML",
             reply_markup=watch_actions_keyboard(result.subscription_id),
@@ -394,6 +387,43 @@ async def command_add(
             f"Этот товар уже отслеживается под ID {result.subscription_id}. "
             f"Изменить цель можно командой /edit {result.subscription_id} ЦЕНА."
         )
+
+
+@router.message(Command("add"))
+async def command_add(
+    message: Message,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    if message.from_user is None or not message.text:
+        return
+
+    parts = message.text.split(maxsplit=3)
+    if len(parts) < 2:
+        await message.answer("Формат: /add HTTPS-ссылка [целевая_цена] [название]")
+        return
+
+    target_price: Decimal | None = None
+    custom_title: str | None = None
+    try:
+        if len(parts) == 3:
+            try:
+                target_price = _parse_target_price(parts[2])
+            except ValueError:
+                custom_title = parts[2]
+        elif len(parts) == 4:
+            target_price = _parse_target_price(parts[2])
+            custom_title = parts[3]
+    except ValueError as exc:
+        await message.answer(f"Не удалось добавить товар: {html.escape(str(exc))}")
+        return
+
+    await _add_watch_from_url(
+        message,
+        session_factory,
+        raw_url=parts[1],
+        target_price=target_price,
+        custom_title=custom_title,
+    )
 
 
 @router.message(Command("list"))
@@ -530,6 +560,28 @@ async def command_delete(
     await message.answer(
         "Отслеживание отключено." if deleted else "Товар с таким ID не найден."
     )
+
+
+def _looks_like_ozon_url(text: str) -> bool:
+    candidate = text.strip().strip("<>")
+    return re.match(
+        r"(?i)^(?:https?://)?(?:[a-z0-9-]+\\.)*ozon\\.(?:ru|kz|by)(?:/|$)",
+        candidate,
+    ) is not None
+
+
+@router.message(lambda message: bool(message.text) and _looks_like_ozon_url(message.text))
+async def add_ozon_link_message(
+    message: Message,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Allow adding a product by sending its Ozon URL without /add."""
+    if message.text:
+        await _add_watch_from_url(
+            message,
+            session_factory,
+            raw_url=message.text.strip(),
+        )
 
 
 async def register_bot_commands(bot) -> None:
