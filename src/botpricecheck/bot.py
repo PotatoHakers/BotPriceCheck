@@ -246,7 +246,14 @@ async def menu_list_page(
 async def menu_check(
     callback: CallbackQuery,
     session_factory: async_sessionmaker[AsyncSession],
+    price_worker_enabled: bool,
 ) -> None:
+    if not price_worker_enabled:
+        await callback.answer(
+            "Проверка недоступна: Chrome не запустился. Проверь окно запуска бота.",
+            show_alert=True,
+        )
+        return
     if callback.from_user is None:
         await callback.answer()
         return
@@ -273,6 +280,7 @@ async def watch_action(
     callback: CallbackQuery,
     session_factory: async_sessionmaker[AsyncSession],
     state: FSMContext,
+    price_worker_enabled: bool,
 ) -> None:
     if callback.from_user is None or not isinstance(callback.message, Message):
         await callback.answer()
@@ -284,6 +292,12 @@ async def watch_action(
     action, subscription_id = parts[1], int(parts[2])
 
     if action == "check":
+        if not price_worker_enabled:
+            await callback.answer(
+                "Проверка недоступна: Chrome не запустился. Проверь окно запуска бота.",
+                show_alert=True,
+            )
+            return
         async with session_factory() as session:
             count = await request_price_check(
                 session,
@@ -444,7 +458,14 @@ async def command_list(
 async def command_check(
     message: Message,
     session_factory: async_sessionmaker[AsyncSession],
+    price_worker_enabled: bool,
 ) -> None:
+    if not price_worker_enabled:
+        await message.answer(
+            "⚠️ Проверка сейчас недоступна: Google Chrome не запустился, поэтому "
+            "цены не проверяются. Посмотри ошибку запуска Chrome в окне бота."
+        )
+        return
     if message.from_user is None:
         return
     async with session_factory() as session:
