@@ -4,7 +4,11 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-from botpricecheck.adapters import AdapterRegistry, MarketplaceAccessDenied
+from botpricecheck.adapters import (
+    AdapterRegistry,
+    MarketplaceAccessDenied,
+    MarketplaceAdapterError,
+)
 from botpricecheck.database import (
     Base,
     CheckJob,
@@ -144,5 +148,27 @@ async def test_worker_reports_access_challenge_to_manual_check_requester(tmp_pat
         assert job.requested_by_telegram_id is None
         assert len(bot.messages) == 1
         assert "Цена не обновлена" in bot.messages[0]["text"]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_worker_reports_first_price_parse_failure_without_waiting_for_all_retries(tmp_path) -> None:
+    engine, sessions, job_id = await make_job(tmp_path)
+    registry = AdapterRegistry()
+    registry.register(FakeAdapter(error=MarketplaceAdapterError("reliable price not found")))
+    bot = FakeBot()
+    try:
+        await process_job(sessions, registry, job_id, bot=bot)
+        async with sessions() as session:
+            job = await session.get(CheckJob, job_id)
+        assert job is not None
+        assert job.status == "pending"
+        assert job.attempts == 1
+        assert job.requested_by_telegram_id is None
+        assert job.scheduled_at.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc)
+        assert len(bot.messages) == 1
+        assert "не отдал надёжную цену" in bot.messages[0]["text"]
+        assert "повторю примерно через 30 сек" in bot.messages[0]["text"]
     finally:
         await engine.dispose()
