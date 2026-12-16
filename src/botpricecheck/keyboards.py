@@ -34,6 +34,31 @@ def watch_actions_keyboard(subscription_id: int) -> InlineKeyboardMarkup:
     )
 
 
+def watch_detail_keyboard(subscription_id: int, *, page: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🔄 Проверить", callback_data=f"watch:check:{subscription_id}"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🎯 Изменить цель", callback_data=f"watch:edit:{subscription_id}"
+                ),
+                InlineKeyboardButton(
+                    text="🗑 Удалить", callback_data=f"watch:delete:{subscription_id}"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⬅️ К списку", callback_data=f"menu:list:page:{page}"
+                )
+            ],
+        ]
+    )
+
+
 def watch_list_keyboard(
     subscription_ids: list[int],
     *,
@@ -42,9 +67,10 @@ def watch_list_keyboard(
 ) -> InlineKeyboardMarkup:
     rows = [
         [
-            InlineKeyboardButton(text=f"🔄 {item_id}", callback_data=f"watch:check:{item_id}"),
-            InlineKeyboardButton(text=f"🎯 {item_id}", callback_data=f"watch:edit:{item_id}"),
-            InlineKeyboardButton(text=f"🗑 {item_id}", callback_data=f"watch:delete:{item_id}"),
+            InlineKeyboardButton(
+                text=f"⚙️ Управление · #{item_id}",
+                callback_data=f"watch:open:{item_id}:{page}",
+            )
         ]
         for item_id in subscription_ids
     ]
@@ -55,10 +81,9 @@ def watch_list_keyboard(
                 text="⬅️ Назад", callback_data=f"menu:list:page:{page - 1}"
             )
         )
-    if not navigation:
-        navigation.append(
-            InlineKeyboardButton(text="🔄 Обновить список", callback_data="menu:list")
-        )
+    navigation.append(
+        InlineKeyboardButton(text="🔄 Обновить", callback_data="menu:list")
+    )
     if page + 1 < page_count:
         navigation.append(
             InlineKeyboardButton(
