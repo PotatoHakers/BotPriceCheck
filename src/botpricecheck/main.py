@@ -68,7 +68,7 @@ async def main() -> None:
             registry = build_browser_registry(browser)
             background_tasks.append(
                 asyncio.create_task(
-                    run_worker(session_factory, registry),
+                    run_worker(session_factory, registry, bot=bot),
                     name="marketplace-price-worker",
                 )
             )
