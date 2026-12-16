@@ -1,5 +1,8 @@
 import asyncio
+import html
 import logging
+
+from aiogram import Bot
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, or_, select
@@ -25,6 +28,21 @@ POLL_INTERVAL_SECONDS = 5
 MAX_JOB_ATTEMPTS = 5
 BASE_RETRY_SECONDS = 30
 CHECK_INTERVAL = timedelta(hours=1)
+
+
+async def _notify_manual_check(
+    bot: Bot | None, telegram_id: int | None, text: str
+) -> None:
+    if bot is None or telegram_id is None:
+        return
+    try:
+        await bot.send_message(
+            chat_id=telegram_id,
+            text=text,
+            disable_web_page_preview=True,
+        )
+    except Exception:
+        logger.exception("Could not send manual check result to Telegram user %s", telegram_id)
 
 
 async def claim_due_job(session_factory: async_sessionmaker[AsyncSession]) -> int | None:
@@ -61,6 +79,8 @@ async def process_job(
     session_factory: async_sessionmaker[AsyncSession],
     registry: AdapterRegistry,
     job_id: int,
+    *,
+    bot: Bot | None = None,
 ) -> None:
     """Fetch one listing and persist its observation or schedule a bounded retry."""
     async with session_factory() as session:
@@ -143,6 +163,8 @@ async def process_job(
                         # Notify again only after the price rises above the target
                         # and subsequently crosses it for a new time.
                         subscription.last_notified_price = None
+            requester = job.requested_by_telegram_id
+            job.requested_by_telegram_id = None
             job.status = "succeeded"
             job.last_error = None
             job.finished_at = datetime.now(timezone.utc)
@@ -162,8 +184,19 @@ async def process_job(
                         scheduled_at=datetime.now(timezone.utc) + CHECK_INTERVAL,
                     )
                 )
+        await _notify_manual_check(
+            bot,
+            requester,
+            (
+                "✅ Проверка товара завершена.\n"
+                f"📦 {snapshot.title}\n"
+                f"💰 Текущая цена: {snapshot.price:.2f} {snapshot.currency.upper()}\n"
+                f"🔗 {url}"
+            ),
+        )
     except Exception as exc:
         logger.warning("Price check job %s failed: %s", job_id, exc)
+        manual_result: tuple[int, str] | None = None
         async with session_factory() as session, session.begin():
             job = await session.get(CheckJob, job_id)
             if job is None:
@@ -171,6 +204,14 @@ async def process_job(
             job.last_error = str(exc)[:2000]
             job.finished_at = datetime.now(timezone.utc)
             if isinstance(exc, (MarketplaceAccessDenied, MarketplaceRateLimited)):
+                if job.requested_by_telegram_id is not None:
+                    manual_result = (
+                        job.requested_by_telegram_id,
+                        "⚠️ Не удалось проверить товар: Ozon показал ограничение доступа "
+                        "или проверку безопасности. Цена не обновлена. Автоповтор "
+                        "запланирован примерно через час.",
+                    )
+                    job.requested_by_telegram_id = None
                 # Do not keep retrying while the store presents an access challenge.
                 job.status = "pending"
                 job.last_error = f"ACCESS_RESTRICTED: {str(exc)}"[:2000]
@@ -178,6 +219,13 @@ async def process_job(
                 job.scheduled_at = datetime.now(timezone.utc) + CHECK_INTERVAL
             elif job.attempts >= MAX_JOB_ATTEMPTS:
                 job.status = "failed"
+                if job.requested_by_telegram_id is not None:
+                    manual_result = (
+                        job.requested_by_telegram_id,
+                        "❌ Не удалось проверить товар после нескольких попыток. "
+                        f"Последняя ошибка: {str(exc)[:400]}",
+                    )
+                    job.requested_by_telegram_id = None
                 has_active_subscriptions = await session.scalar(
                     select(Subscription.id)
                     .where(
@@ -198,12 +246,15 @@ async def process_job(
                 job.status = "pending"
                 delay = BASE_RETRY_SECONDS * (2 ** (job.attempts - 1))
                 job.scheduled_at = datetime.now(timezone.utc) + timedelta(seconds=delay)
+        if manual_result is not None:
+            await _notify_manual_check(bot, manual_result[0], manual_result[1])
 
 
 async def run_worker(
     session_factory: async_sessionmaker[AsyncSession],
     registry: AdapterRegistry,
     *,
+    bot: Bot | None = None,
     poll_interval: float = POLL_INTERVAL_SECONDS,
 ) -> None:
     """Continuously consume due jobs until the hosting process is stopped."""
@@ -212,4 +263,4 @@ async def run_worker(
         if job_id is None:
             await asyncio.sleep(poll_interval)
             continue
-        await process_job(session_factory, registry, job_id)
+        await process_job(session_factory, registry, job_id, bot=bot)
