@@ -232,8 +232,8 @@ def _decimal_from_text(raw_value: str) -> Decimal | None:
 
 
 DISPLAY_PRICE_RE = re.compile(
-    r"(?<!\\d)(\\d[\\d\\s\\u00a0\\u202f\\u2009]*(?:[.,]\\d{1,2})?)"
-    r"\\s*(?:₽|руб(?:\\.|лей|ля|ль)?|RUB|₸|KZT|тг|BYN|Br)"
+    r"(?<!\d)(\d[\d\s\u00a0\u202f\u2009]*(?:[.,]\d{1,2})?)"
+    r"\s*(?:₽|руб(?:\.|лей|ля|ль)?|RUB|₸|KZT|тг|BYN|Br)"
     r"(?![A-Za-zА-Яа-я])",
     re.IGNORECASE,
 )
