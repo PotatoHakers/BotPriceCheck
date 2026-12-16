@@ -40,6 +40,7 @@ async def main() -> None:
     dispatcher = Dispatcher()
     dispatcher.include_router(router)
     dispatcher["session_factory"] = session_factory
+    dispatcher["price_worker_enabled"] = False
 
     background_tasks: list[asyncio.Task] = []
     browser: SeleniumBrowser | None = None
@@ -66,6 +67,7 @@ async def main() -> None:
             )
             await browser.start()
             registry = build_browser_registry(browser)
+            dispatcher["price_worker_enabled"] = True
             background_tasks.append(
                 asyncio.create_task(
                     run_worker(session_factory, registry, bot=bot),
