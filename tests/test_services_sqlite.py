@@ -37,6 +37,11 @@ async def test_watch_lifecycle_uses_local_sqlite(tmp_path) -> None:
         assert result.title == "My phone"
 
         async with sessions() as session:
+            initial_job = await session.scalar(select(CheckJob))
+            assert initial_job is not None
+            assert initial_job.requested_by_telegram_id == 987654321
+
+        async with sessions() as session:
             watches = await list_watches(session, 987654321)
             assert len(watches) == 1
             assert watches[0]["title"] == "My phone"
