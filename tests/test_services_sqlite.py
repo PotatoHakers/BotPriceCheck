@@ -117,6 +117,9 @@ async def test_manual_check_reports_ozon_access_cooldown(tmp_path) -> None:
         async with sessions() as session, session.begin():
             job = await session.scalar(select(CheckJob))
             assert job is not None
+            # Model an already scheduled automatic cooldown job, not the first
+            # check that was just requested by add_watch().
+            job.requested_by_telegram_id = None
             job.last_error = "ACCESS_RESTRICTED: Ozon security check"
             job.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=45)
         async with sessions() as session:
