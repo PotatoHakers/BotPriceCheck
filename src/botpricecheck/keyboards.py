@@ -21,13 +21,13 @@ def watch_actions_keyboard(subscription_id: int) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="🔄 Проверить", callback_data=f"watch:check:{subscription_id}"
-                ),
-                InlineKeyboardButton(
-                    text="🎯 Изменить цель", callback_data=f"watch:edit:{subscription_id}"
+                    text="🔄 Проверить цену", callback_data=f"watch:check:{subscription_id}"
                 ),
                 InlineKeyboardButton(
                     text="🗑 Удалить", callback_data=f"watch:delete:{subscription_id}"
+                ),
+                InlineKeyboardButton(
+                    text="🎯 Изменить цель", callback_data=f"watch:edit:{subscription_id}"
                 ),
             ]
         ]
@@ -39,27 +39,60 @@ def watch_detail_keyboard(subscription_id: int, *, page: int) -> InlineKeyboardM
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="🔄 Проверить", callback_data=f"watch:check:{subscription_id}"
-                ),
+                    text="🔄 Проверить цену", callback_data=f"watch:check:{subscription_id}"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🗑 Удалить", callback_data=f"watch:delete:{subscription_id}"
+                )
             ],
             [
                 InlineKeyboardButton(
                     text="🎯 Изменить цель", callback_data=f"watch:edit:{subscription_id}"
-                ),
-                InlineKeyboardButton(
-                    text="🗑 Удалить", callback_data=f"watch:delete:{subscription_id}"
-                ),
+                )
             ],
             [
                 InlineKeyboardButton(
-                    text="⬅️ К списку", callback_data=f"menu:list:page:{page}"
+                    text="⬅️ Ко всем товарам", callback_data=f"menu:manage:page:{page}"
                 )
             ],
         ]
     )
 
 
-def watch_list_keyboard(
+def watch_list_keyboard(*, page: int, page_count: int) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(
+                text="⚙️ Управление", callback_data=f"menu:manage:page:{page}"
+            )
+        ]
+    ]
+    navigation = []
+    if page > 0:
+        navigation.append(
+            InlineKeyboardButton(
+                text="⬅️ Назад", callback_data=f"menu:list:page:{page - 1}"
+            )
+        )
+    navigation.append(
+        InlineKeyboardButton(
+            text="🔄 Обновить", callback_data=f"menu:list:page:{page}"
+        )
+    )
+    if page + 1 < page_count:
+        navigation.append(
+            InlineKeyboardButton(
+                text="Далее ➡️", callback_data=f"menu:list:page:{page + 1}"
+            )
+        )
+    if navigation:
+        rows.append(navigation)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def watch_manage_keyboard(
     subscription_ids: list[int],
     *,
     page: int,
@@ -78,16 +111,18 @@ def watch_list_keyboard(
     if page > 0:
         navigation.append(
             InlineKeyboardButton(
-                text="⬅️ Назад", callback_data=f"menu:list:page:{page - 1}"
+                text="⬅️ Назад", callback_data=f"menu:manage:page:{page - 1}"
             )
         )
     navigation.append(
-        InlineKeyboardButton(text="🔄 Обновить", callback_data="menu:list")
+        InlineKeyboardButton(
+            text="📋 К списку", callback_data=f"menu:list:page:{page}"
+        )
     )
     if page + 1 < page_count:
         navigation.append(
             InlineKeyboardButton(
-                text="Далее ➡️", callback_data=f"menu:list:page:{page + 1}"
+                text="Далее ➡️", callback_data=f"menu:manage:page:{page + 1}"
             )
         )
     rows.append(navigation)
