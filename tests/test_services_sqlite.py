@@ -44,7 +44,8 @@ async def test_watch_lifecycle_uses_local_sqlite(tmp_path) -> None:
 
         async with sessions() as session:
             queued = await request_price_check(session, telegram_id=987654321)
-            assert queued == 1
+            assert queued.queued == 1
+            assert queued.deferred == 0
 
         async with sessions() as session:
             job = await session.scalar(select(CheckJob))
@@ -87,5 +88,40 @@ async def test_watch_lifecycle_uses_local_sqlite(tmp_path) -> None:
             assert restored.created is True
             assert restored.subscription_id == result.subscription_id
             assert restored.title == "My phone again"
+    finally:
+        await engine.dispose()
+
+
+async def test_manual_check_reports_ozon_access_cooldown(tmp_path) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    database_file = tmp_path / "check-cooldown.db"
+    engine = create_database_engine(f"sqlite+aiosqlite:///{database_file}")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        sessions = create_session_factory(engine)
+        async with sessions() as session:
+            await add_watch(
+                session,
+                telegram_id=111222333,
+                username="tester",
+                parsed_url=parse_listing_url("https://www.ozon.ru/product/example-123/"),
+                target_price=None,
+            )
+        async with sessions() as session, session.begin():
+            job = await session.scalar(select(CheckJob))
+            assert job is not None
+            job.last_error = "ACCESS_RESTRICTED: Ozon security check"
+            job.scheduled_at = datetime.now(timezone.utc) + timedelta(minutes=45)
+        async with sessions() as session:
+            request = await request_price_check(session, telegram_id=111222333)
+        assert request.queued == 0
+        assert request.deferred == 1
+        async with sessions() as session:
+            job = await session.scalar(select(CheckJob))
+            assert job is not None
+            assert job.requested_by_telegram_id is None
+            assert job.last_error.startswith("ACCESS_RESTRICTED:")
     finally:
         await engine.dispose()
