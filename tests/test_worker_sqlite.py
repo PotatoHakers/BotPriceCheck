@@ -22,19 +22,27 @@ from botpricecheck.worker import process_job
 
 
 class FakeAdapter:
-    marketplace = Marketplace.ONLINER
+    marketplace = Marketplace.OZON
 
     def __init__(self, result=None, error=None):
         self.result = result
         self.error = error
 
     def can_handle(self, url: str) -> bool:
-        return "onliner.by" in url
+        return "ozon.ru" in url
 
     async def fetch_listing(self, url: str) -> ListingSnapshot:
         if self.error:
             raise self.error
         return self.result
+
+
+class FakeBot:
+    def __init__(self) -> None:
+        self.messages: list[dict] = []
+
+    async def send_message(self, **kwargs) -> None:
+        self.messages.append(kwargs)
 
 
 async def make_job(tmp_path, *, target_price=Decimal("120.00")):
@@ -50,10 +58,10 @@ async def make_job(tmp_path, *, target_price=Decimal("120.00")):
         await session.flush()
         listing = MarketplaceListing(
             product_id=product.id,
-            marketplace="onliner",
-            url="https://catalog.onliner.by/product/example",
+            marketplace="ozon",
+            url="https://www.ozon.ru/product/example-123/",
             title="Test product",
-            currency="BYN",
+            currency="RUB",
         )
         session.add(listing)
         await session.flush()
@@ -67,6 +75,7 @@ async def make_job(tmp_path, *, target_price=Decimal("120.00")):
             listing_id=listing.id,
             status="running",
             attempts=1,
+            requested_by_telegram_id=user.telegram_id,
             started_at=datetime.now(timezone.utc),
         )
         session.add_all([subscription, job])
@@ -77,22 +86,23 @@ async def make_job(tmp_path, *, target_price=Decimal("120.00")):
 
 
 @pytest.mark.asyncio
-async def test_worker_saves_price_queues_alert_and_next_check(tmp_path) -> None:
+async def test_worker_saves_price_queues_alert_and_notifies_manual_check(tmp_path) -> None:
     engine, sessions, job_id = await make_job(tmp_path)
     registry = AdapterRegistry()
     registry.register(
         FakeAdapter(
             result=ListingSnapshot(
-                marketplace=Marketplace.ONLINER,
-                url="https://catalog.onliner.by/product/example",
+                marketplace=Marketplace.OZON,
+                url="https://www.ozon.ru/product/example-123/",
                 title="Test product",
                 price=Decimal("99.90"),
-                currency="BYN",
+                currency="RUB",
             )
         )
     )
+    bot = FakeBot()
     try:
-        await process_job(sessions, registry, job_id)
+        await process_job(sessions, registry, job_id, bot=bot)
 
         async with sessions() as session:
             observation = await session.scalar(select(PriceObservation))
@@ -107,18 +117,23 @@ async def test_worker_saves_price_queues_alert_and_next_check(tmp_path) -> None:
         assert subscription.last_notified_price == Decimal("99.90")
         assert len(jobs) == 2
         assert jobs[0].status == "succeeded"
+        assert jobs[0].requested_by_telegram_id is None
         assert jobs[1].status == "pending"
+        assert len(bot.messages) == 1
+        assert bot.messages[0]["chat_id"] == 123456789
+        assert "99.90 RUB" in bot.messages[0]["text"]
     finally:
         await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_worker_pauses_on_access_challenge_without_rapid_retries(tmp_path) -> None:
+async def test_worker_reports_access_challenge_to_manual_check_requester(tmp_path) -> None:
     engine, sessions, job_id = await make_job(tmp_path)
     registry = AdapterRegistry()
     registry.register(FakeAdapter(error=MarketplaceAccessDenied("security challenge")))
+    bot = FakeBot()
     try:
-        await process_job(sessions, registry, job_id)
+        await process_job(sessions, registry, job_id, bot=bot)
         async with sessions() as session:
             job = await session.get(CheckJob, job_id)
 
@@ -126,5 +141,8 @@ async def test_worker_pauses_on_access_challenge_without_rapid_retries(tmp_path)
         assert job.attempts == 0
         assert (job.last_error or "").startswith("ACCESS_RESTRICTED:")
         assert job.scheduled_at.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc)
+        assert job.requested_by_telegram_id is None
+        assert len(bot.messages) == 1
+        assert "Цена не обновлена" in bot.messages[0]["text"]
     finally:
         await engine.dispose()
