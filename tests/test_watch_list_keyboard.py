@@ -48,7 +48,8 @@ def test_detail_keyboard_contains_three_product_actions_and_back() -> None:
     ]
 
 
-def test_single_page_list_has_one_management_button_and_refresh() -> None:
+def test_single_page_list_contains_only_the_management_button() -> None:
     keyboard = watch_list_keyboard(page=0, page_count=1)
+    assert len(keyboard.inline_keyboard) == 1
+    assert len(keyboard.inline_keyboard[0]) == 1
     assert keyboard.inline_keyboard[0][0].callback_data == "menu:manage:page:0"
-    assert keyboard.inline_keyboard[-1][0].callback_data == "menu:list:page:0"
